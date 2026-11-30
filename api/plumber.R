@@ -2355,6 +2355,40 @@ function(res) {
   })
 }
 
+#* Answer supported questions from the international archive.
+#* Returns unsupported instead of guessing when the question shape is not implemented.
+#* @get /international/query
+#* @get /api/international/query
+#* @post /international/query
+#* @post /api/international/query
+function(req, res, question = "") {
+  conn <- tryCatch(get_db_conn(), error = function(error) error)
+  if (inherits(conn, "error")) {
+    return(database_unavailable(res, conn))
+  }
+
+  tryCatch({
+    raw_body <- req$postBody %||% ""
+    if (identical(tolower(req$REQUEST_METHOD %||% "GET"), "post")) {
+      if (!nzchar(raw_body)) {
+        stop("Request body is required.", call. = FALSE)
+      }
+      if (nchar(raw_body, type = "bytes") > 4096L) {
+        stop("Request body must be 4 KB or smaller.", call. = FALSE)
+      }
+      body <- jsonlite::fromJSON(raw_body, simplifyVector = FALSE)
+      if (!is.list(body)) {
+        stop("Request body must be a JSON object.", call. = FALSE)
+      }
+      question <- body$question %||% ""
+    }
+
+    json_success(res, answer_international_query(conn, question))
+  }, error = function(error) {
+    handle_request_error(error, res)
+  })
+}
+
 #* @get /international/players
 #* @get /api/international/players
 function(search = "", limit = "2000", res) {

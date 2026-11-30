@@ -32,6 +32,7 @@ International data is sourced from Champion Data via the `netballR` package and 
 - `/api/international/player-profile` - Individual player profiles
 - `/api/international/leaders` - Leaderboards
 - `/api/international/matches` - Match listings
+- `/api/international/query` - Supported natural-language archive queries; unknown question shapes return `unsupported`
 
 ### Database Refresh
 

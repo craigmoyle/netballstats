@@ -3010,6 +3010,41 @@ for (j in seq_along(mixed_results)) {
 check_step('Integration: Mixed builder and parser calls succeed')
 
 # ============================================================================
+# International natural-language query contract
+# ============================================================================
+cat("\n[API] Testing /international/query against archive data...\n")
+international_meta <- request_json(base_url, '/international/meta', expected_status = 200L)
+if (length(international_meta$player_stats) > 0 && scalar_value(international_meta$match_count) > 0) {
+  international_stat <- as.character(international_meta$player_stats[[1]])
+  international_query <- request_json_post(base_url, '/international/query', list(
+    question = paste('Who has the most', gsub('([a-z])([A-Z])', '\\1 \\2', international_stat), 'in the international archive?')
+  ))
+  assert_true(identical(international_query$status, 'supported'), 'International query should be supported by the archive.')
+  assert_true(length(international_query$rows) > 0, 'International query should return database-backed rows.')
+  query_leader <- international_query$rows[[1]]
+  query_profile <- request_json(base_url, '/international/player-profile', query = list(player_id = query_leader$player_id))
+  matching_career_stat <- Filter(function(row) identical(scalar_value(row$stat), international_stat), query_profile$stats$career)
+  assert_true(length(matching_career_stat) > 0, 'International query leader should have the same stat in the archive profile.')
+  assert_true(
+    isTRUE(all.equal(
+      as.numeric(scalar_value(query_leader$total_value)),
+      as.numeric(scalar_value(matching_career_stat[[1]]$total)),
+      tolerance = 0.001
+    )),
+    'International query total should match the archive-backed player profile.'
+  )
+
+  unsupported_international_query <- request_json_post(base_url, '/international/query', list(
+    question = 'How many World Cups has Australia won?'
+  ))
+  assert_true(identical(unsupported_international_query$status, 'unsupported'), 'Unsupported international wording should not invent an answer.')
+  assert_true(length(unsupported_international_query$rows) == 0, 'Unsupported international query should not return demo rows.')
+  check_step('API: international query uses archive-backed leaders and rejects unsupported wording')
+} else {
+  cat('  ↳ Skipped: international archive has no player stats.\n')
+}
+
+# ============================================================================
 # SUMMARY
 # ============================================================================
 cat("

@@ -366,15 +366,18 @@
     return url;
   }
 
-  async function fetchJson(path, params = {}) {
+  async function requestJson(path, options = {}) {
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), defaultTimeoutMs);
 
     try {
-      const response = await fetch(buildUrl(path, params), {
+      const response = await fetch(buildUrl(path, options.params), {
+        method: options.method || "GET",
         headers: {
-          Accept: "application/json"
+          Accept: "application/json",
+          ...(options.body ? { "Content-Type": "application/json" } : {})
         },
+        body: options.body ? JSON.stringify(options.body) : undefined,
         signal: controller.signal
       });
 
@@ -393,6 +396,14 @@
     } finally {
       window.clearTimeout(timeoutId);
     }
+  }
+
+  async function fetchJson(path, params = {}) {
+    return requestJson(path, { params });
+  }
+
+  async function postJson(path, body = {}) {
+    return requestJson(path, { method: "POST", body });
   }
 
   let metaPromise = null;
@@ -1226,6 +1237,7 @@
       cycleStatusBanner,
       debounce,
       fetchJson,
+      postJson,
       formatPageTitle,
       getMeta,
       formatDate,

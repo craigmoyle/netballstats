@@ -743,3 +743,327 @@ fetch_international_team_season_series <- function(conn, seasons = NULL, stat = 
     series_params
   )
 }
+
+international_query_entities <- function(conn) {
+  players <- query_rows(
+    conn,
+    "SELECT player_id, player_name, canonical_name FROM international_players ORDER BY player_name"
+  )
+  teams <- query_rows(
+    conn,
+    paste(
+      "SELECT squad_id, squad_name FROM international_teams",
+      "UNION",
+      "SELECT DISTINCT squad_id, squad_name FROM international_player_match_stats",
+      "WHERE squad_id IS NOT NULL AND squad_name IS NOT NULL",
+      "ORDER BY squad_name"
+    )
+  )
+  list(players = players, teams = teams)
+}
+
+international_query_text <- function(question) {
+  if (is.null(question) || !length(question)) return("")
+  if (!is.character(question) || length(question) != 1L || is.na(question)) {
+    stop("question must be a single string.", call. = FALSE)
+  }
+  text <- trimws(question[[1]])
+  if (nchar(text) > 500L) {
+    stop("question must be 500 characters or fewer.", call. = FALSE)
+  }
+  text
+}
+
+international_query_team_aliases <- function(team_name) {
+  words <- strsplit(tolower(gsub("[^a-z0-9]+", " ", team_name)), "\\s+")[[1]]
+  words <- words[nzchar(words)]
+  aliases <- c(team_name, if (length(words)) tail(words, 1L), "")
+  if (grepl("australian diamonds", team_name, ignore.case = TRUE)) {
+    aliases <- c(aliases, "Diamonds")
+  }
+  unique(aliases[nzchar(aliases)])
+}
+
+international_query_match_entity <- function(question, rows, type = c("player", "team"), search_text = NULL) {
+  type <- match.arg(type)
+  haystack <- tolower(search_text %||% question)
+  name_column <- if (identical(type, "player")) "player_name" else "squad_name"
+  matches <- list()
+
+  for (index in seq_len(nrow(rows))) {
+    name <- as.character(rows[[name_column]][[index]])
+    aliases <- if (identical(type, "team")) international_query_team_aliases(name) else c(name, rows$canonical_name[[index]])
+    aliases <- unique(aliases[!is.na(aliases) & nzchar(aliases)])
+    for (alias in aliases) {
+      normalised <- normalize_player_search_name(alias)
+      if (nzchar(normalised) && grepl(normalised, normalize_player_search_name(haystack), fixed = TRUE)) {
+        matches[[length(matches) + 1L]] <- list(
+          row = rows[index, , drop = FALSE],
+          alias_length = nchar(normalised),
+          name = name
+        )
+      }
+    }
+  }
+
+  if (!length(matches)) return(NULL)
+  matches[[which.max(vapply(matches, `[[`, numeric(1), "alias_length"))]]
+}
+
+international_query_available_stats <- function(conn) {
+  if (!has_international_player_match_stats(conn)) return(character())
+  as.character(query_rows(
+    conn,
+    "SELECT DISTINCT stat FROM international_player_match_stats WHERE match_value IS NOT NULL ORDER BY stat"
+  )$stat)
+}
+
+international_query_stat <- function(question, available_stats) {
+  text <- tolower(question)
+  if (!length(available_stats)) return(NULL)
+
+  aliases <- list()
+  for (stat in available_stats) {
+    words <- trimws(gsub("([a-z0-9])([A-Z])", "\\1 \\2", stat, perl = TRUE))
+    aliases[[length(aliases) + 1L]] <- list(stat = stat, alias = tolower(stat))
+    aliases[[length(aliases) + 1L]] <- list(stat = stat, alias = tolower(words))
+  }
+
+  aliases <- c(
+    aliases,
+    if ("goals" %in% available_stats) list(
+      list(stat = "goals", alias = "points"),
+      list(stat = "goals", alias = "scoring"),
+      list(stat = "goals", alias = "scored")
+    ),
+    if ("goal1" %in% available_stats) list(
+      list(stat = "goal1", alias = "points"),
+      list(stat = "goal1", alias = "goals")
+    ),
+    if ("goalAssists" %in% available_stats) list(
+      list(stat = "goalAssists", alias = "assists"),
+      list(stat = "goalAssists", alias = "goal assists")
+    ),
+    if ("generalPlayTurnovers" %in% available_stats) list(
+      list(stat = "generalPlayTurnovers", alias = "turnovers"),
+      list(stat = "generalPlayTurnovers", alias = "general play turnovers")
+    )
+  )
+  aliases <- aliases[order(vapply(aliases, function(x) nchar(x$alias), integer(1)), decreasing = TRUE)]
+  matched <- Filter(function(x) grepl(paste0("\\b", gsub(" ", "\\\\s+", x$alias), "\\b"), text, perl = TRUE), aliases)
+  if (!length(matched)) return(NULL)
+  matched[[1]]$stat
+}
+
+international_query_seasons <- function(question) {
+  matches <- gregexpr("\\b20[0-9]{2}\\b", question, perl = TRUE)
+  values <- if (matches[[1]][[1]] > 0L) regmatches(question, matches)[[1]] else character()
+  values <- unique(as.integer(values))
+  values[values >= 2008L & values <= 2100L]
+}
+
+international_query_threshold <- function(question) {
+  text <- tolower(question)
+  patterns <- c(
+    "(?:over|more than)\\s+([0-9]+)",
+    "at least\\s+([0-9]+)",
+    "([0-9]+)\\s*(?:\\+|or more)",
+    "(?:under|fewer than|less than)\\s+([0-9]+)",
+    "at most\\s+([0-9]+)"
+  )
+  operators <- c(">", ">=", ">=", "<", "<=")
+  for (index in seq_along(patterns)) {
+    match <- regmatches(text, regexec(patterns[[index]], text, perl = TRUE))[[1]]
+    if (length(match) > 1L) {
+      return(list(operator = operators[[index]], value = as.numeric(match[[2]])))
+    }
+  }
+  NULL
+}
+
+international_query_leaders <- function(conn, stat, seasons, ranking, team_id = NULL, threshold = NULL, subject_type = "player") {
+  params <- list(stat = stat)
+  if (identical(subject_type, "team")) {
+    query <- paste(
+      "SELECT stats.squad_id, MAX(COALESCE(t.squad_name, stats.squad_name)) AS team_name,",
+      "SUM(stats.match_value) AS total_value, COUNT(DISTINCT stats.match_id) AS matches_played,",
+      "SUM(stats.match_value) * 1.0 / NULLIF(COUNT(DISTINCT stats.match_id), 0) AS average_value",
+      "FROM international_player_match_stats stats",
+      "LEFT JOIN international_teams t ON t.squad_id = stats.squad_id",
+      "WHERE stats.stat = ?stat"
+    )
+  } else {
+    query <- paste(
+      "SELECT p.player_id, p.player_name,",
+      "SUM(stats.match_value) AS total_value, COUNT(DISTINCT stats.match_id) AS matches_played,",
+      "SUM(stats.match_value) * 1.0 / NULLIF(COUNT(DISTINCT stats.match_id), 0) AS average_value",
+      "FROM international_player_match_stats stats",
+      "JOIN international_players p ON p.player_id = stats.player_id",
+      "WHERE stats.stat = ?stat"
+    )
+  }
+
+  if (!is.null(team_id) && !identical(subject_type, "team")) {
+    query <- paste0(query, " AND stats.squad_id = ?team_id")
+    params$team_id <- as.integer(team_id)
+  }
+  if (length(seasons)) {
+    applied <- append_integer_in_filter(query, params, "stats.season", seasons, "season")
+    query <- applied$query
+    params <- applied$params
+  }
+
+  query <- paste0(query, if (identical(subject_type, "team")) " GROUP BY stats.squad_id" else " GROUP BY p.player_id, p.player_name")
+  if (!is.null(threshold)) {
+    query <- paste0(query, " HAVING SUM(stats.match_value) ", threshold$operator, " ?threshold")
+    params$threshold <- threshold$value
+  }
+
+  direction <- ranking_order_sql(ranking)
+  order_name <- if (identical(subject_type, "team")) "team_name" else "p.player_name"
+  query <- paste0(query, sprintf(" ORDER BY total_value %s, matches_played DESC, %s ASC LIMIT 20", direction, order_name))
+  query_rows(conn, query, params)
+}
+
+international_query_player_record <- function(conn, player_id, stat, seasons, ranking) {
+  params <- list(player_id = as.integer(player_id), stat = stat)
+  query <- paste(
+    "SELECT p.player_id, p.player_name, stats.season, stats.match_id,",
+    "m.home_squad_name, m.away_squad_name, m.local_start_time,",
+    "SUM(stats.match_value) AS total_value",
+    "FROM international_player_match_stats stats",
+    "JOIN international_players p ON p.player_id = stats.player_id",
+    "JOIN international_matches m ON m.match_id = stats.match_id",
+    "WHERE stats.player_id = ?player_id AND stats.stat = ?stat"
+  )
+  if (length(seasons)) {
+    applied <- append_integer_in_filter(query, params, "stats.season", seasons, "season")
+    query <- applied$query
+    params <- applied$params
+  }
+  query <- paste0(
+    query,
+    " GROUP BY p.player_id, p.player_name, stats.season, stats.match_id,",
+    " m.home_squad_name, m.away_squad_name, m.local_start_time",
+    sprintf(" ORDER BY total_value %s, m.local_start_time DESC LIMIT 10", ranking_order_sql(ranking))
+  )
+  query_rows(conn, query, params)
+}
+
+international_query_team_wins <- function(conn, opponent_id, seasons, ranking) {
+  params <- list(opponent_id = as.integer(opponent_id))
+  query <- paste(
+    "SELECT team_id, team_name, SUM(won) AS total_value, COUNT(*) AS matches_played",
+    "FROM (",
+    "  SELECT home_squad_id AS team_id, home_squad_name AS team_name, away_squad_id AS opponent_id, season,",
+    "    CASE WHEN home_score > away_score THEN 1 ELSE 0 END AS won",
+    "  FROM international_matches",
+    "  WHERE match_status = 'complete' AND home_score IS NOT NULL AND away_score IS NOT NULL",
+    "  UNION ALL",
+    "  SELECT away_squad_id, away_squad_name, home_squad_id, season,",
+    "    CASE WHEN away_score > home_score THEN 1 ELSE 0 END",
+    "  FROM international_matches",
+    "  WHERE match_status = 'complete' AND home_score IS NOT NULL AND away_score IS NOT NULL",
+    ") match_rows WHERE opponent_id = ?opponent_id"
+  )
+  if (length(seasons)) {
+    applied <- append_integer_in_filter(query, params, "season", seasons, "season")
+    query <- applied$query
+    params <- applied$params
+  }
+  query <- paste0(
+    query,
+    " GROUP BY team_id, team_name",
+    sprintf(" ORDER BY total_value %s, matches_played DESC, team_name ASC LIMIT 20", ranking_order_sql(ranking))
+  )
+  query_rows(conn, query, params)
+}
+
+international_query_stat_label <- function(stat) {
+  if (is.null(stat) || !length(stat)) return("Wins")
+  if (identical(stat, "wins")) return("Wins")
+  if (stat %in% c("goals", "goal1")) return("Points")
+  query_stat_label(stat %||% "wins")
+}
+
+international_query_answer <- function(question, intent_type, rows, stat = NULL) {
+  if (!nrow(rows)) return("No matching international archive data was found.")
+  first <- rows[1, , drop = FALSE]
+  label <- international_query_stat_label(stat)
+  if (identical(intent_type, "player_record")) {
+    return(sprintf("%s recorded %s %s in that match.", first$player_name, format(first$total_value, trim = TRUE), label))
+  }
+  subject <- if (identical(intent_type, "team_leaders") || identical(intent_type, "team_wins")) first$team_name else first$player_name
+  sprintf("%s leads with %s %s across %s matches.", subject, format(first$total_value, trim = TRUE), label, first$matches_played)
+}
+
+answer_international_query <- function(conn, question) {
+  question <- international_query_text(question)
+  if (!nzchar(question)) {
+    stop("question is required.", call. = FALSE)
+  }
+  if (!has_international_matches(conn) || !has_international_player_match_stats(conn)) {
+    return(list(status = jsonlite::unbox("unsupported"), answer = jsonlite::unbox("International archive data is unavailable."), rows = list()))
+  }
+
+  entities <- international_query_entities(conn)
+  available_stats <- international_query_available_stats(conn)
+  text <- tolower(question)
+  stat <- international_query_stat(question, available_stats)
+  seasons <- international_query_seasons(question)
+  ranking <- if (grepl("\\b(lowest|fewest|least)\\b", text)) "lowest" else "highest"
+  threshold <- international_query_threshold(question)
+  player_match <- international_query_match_entity(question, entities$players, "player")
+  team_match <- international_query_match_entity(question, entities$teams, "team")
+
+  if (grepl("\\b(wins|win|won|victories|victory)\\b", text) && grepl("\\bagainst\\b", text)) {
+    opponent_text <- sub("^.*\\bagainst\\s+", "", text)
+    opponent <- international_query_match_entity(question, entities$teams, "team", opponent_text)
+    if (is.null(opponent)) {
+      return(list(status = jsonlite::unbox("unsupported"), answer = jsonlite::unbox("I could not identify the opponent in that question."), rows = list()))
+    }
+    rows <- international_query_team_wins(conn, opponent$row$squad_id[[1]], seasons, ranking)
+    intent_type <- "team_wins"
+    stat <- "wins"
+  } else if (!is.null(player_match) && !is.null(stat) && grepl("\\b(highest|lowest|record|most|fewest|game|match)\\b", text)) {
+    rows <- international_query_player_record(conn, player_match$row$player_id[[1]], stat, seasons, ranking)
+    intent_type <- "player_record"
+  } else if (!is.null(stat) && grepl("\\b(which|what)\\s+teams?\\b", text)) {
+    rows <- international_query_leaders(conn, stat, seasons, ranking, subject_type = "team")
+    intent_type <- "team_leaders"
+  } else if (!is.null(stat) && (grepl("\\b(which|who|show|list)\\s+", text) || !is.null(threshold))) {
+    rows <- international_query_leaders(
+      conn, stat, seasons, ranking,
+      team_id = if (!is.null(team_match)) team_match$row$squad_id[[1]] else NULL,
+      threshold = threshold,
+      subject_type = "player"
+    )
+    intent_type <- "player_leaders"
+  } else {
+    return(list(
+      status = jsonlite::unbox("unsupported"),
+      answer = jsonlite::unbox("That international question is not supported yet. Try asking who has the most of a stat, a player's highest match, or team wins against an opponent."),
+      rows = list()
+    ))
+  }
+
+  if (!nrow(rows)) {
+    return(list(
+      status = jsonlite::unbox("supported"),
+      intent_type = jsonlite::unbox(intent_type),
+      stat = jsonlite::unbox(stat),
+      stat_label = jsonlite::unbox(international_query_stat_label(stat)),
+      answer = jsonlite::unbox("No matching international archive data was found."),
+      rows = list()
+    ))
+  }
+
+  list(
+    status = jsonlite::unbox("supported"),
+    intent_type = jsonlite::unbox(intent_type),
+    stat = jsonlite::unbox(stat),
+    stat_label = jsonlite::unbox(international_query_stat_label(stat)),
+    answer = jsonlite::unbox(international_query_answer(question, intent_type, rows, stat)),
+    rows = rows_to_records(rows)
+  )
+}

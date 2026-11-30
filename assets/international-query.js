@@ -1,6 +1,5 @@
 const {
-  buildUrl,
-  fetchJson,
+  postJson,
   formatNumber,
   formatStatLabel = (stat) => stat,
   showElementLoadingStatus = () => {},
@@ -10,7 +9,6 @@ const {
   trackEvent = () => {}
 } = window.NetballStatsTelemetry || {};
 
-// DOM Elements
 const elements = {
   form: document.getElementById("query-form"),
   input: document.getElementById("question-input"),
@@ -18,241 +16,127 @@ const elements = {
   help: document.getElementById("query-help"),
   results: document.getElementById("query-results"),
   resultsQuestion: document.getElementById("results-question"),
-  resultsContent: document.getElementById("results-content"),
-  builder: document.getElementById("query-builder"),
-  builderContent: document.getElementById("query-builder-content")
+  resultsContent: document.getElementById("results-content")
 };
 
-// State
-const state = {
-  currentQuestion: ""
-};
-
-// Show status message
 function showStatus(message, tone = "neutral", options = {}) {
-  if (elements.status) {
-    elements.status.textContent = message;
-    elements.status.className = `status-banner status-banner--${tone}`;
-    elements.status.hidden = false;
-    
-    if (options.autoHideMs) {
-      setTimeout(() => {
-        elements.status.hidden = true;
-      }, options.autoHideMs);
-    }
-  }
-}
-
-// Hide status message
-function hideStatus() {
-  if (elements.status) {
+  if (!elements.status) return;
+  if (!message) {
     elements.status.hidden = true;
+    return;
   }
+  showElementStatus(elements.status, message, tone, options);
 }
 
-// Show loading status
 function showLoadingStatus(messages, kicker) {
   showElementLoadingStatus(elements.status, messages, kicker);
 }
 
-// Show results
-function showResults(question, content) {
-  if (elements.resultsQuestion) {
-    elements.resultsQuestion.textContent = question;
-  }
-  
-  if (elements.resultsContent) {
-    elements.resultsContent.innerHTML = content;
-  }
-  
-  if (elements.results) {
-    elements.results.hidden = false;
-  }
-  
-  if (elements.builder) {
-    elements.builder.hidden = true;
-  }
-  
-  if (elements.help) {
-    elements.help.hidden = true;
-  }
+function appendText(parent, tagName, text, className = "") {
+  const node = document.createElement(tagName);
+  if (className) node.className = className;
+  node.textContent = text;
+  parent.appendChild(node);
+  return node;
 }
 
-// Show query builder
-function showQueryBuilder(content) {
-  if (elements.builderContent) {
-    elements.builderContent.innerHTML = content;
+function rowValue(row, ...keys) {
+  for (const key of keys) {
+    if (row?.[key] !== undefined && row[key] !== null) return row[key];
   }
-  
-  if (elements.builder) {
-    elements.builder.hidden = false;
-  }
-  
-  if (elements.results) {
-    elements.results.hidden = true;
-  }
-  
-  if (elements.help) {
-    elements.help.hidden = true;
-  }
+  return "-";
 }
 
-// Show help
-function showHelp() {
-  if (elements.help) {
-    elements.help.hidden = false;
-  }
-  
-  if (elements.results) {
-    elements.results.hidden = true;
-  }
-  
-  if (elements.builder) {
-    elements.builder.hidden = true;
-  }
-}
+function renderRows(content, result) {
+  const rows = Array.isArray(result.rows) ? result.rows.slice(0, 20) : [];
+  if (!rows.length) return;
 
-// Format simple list of items
-function formatSimpleList(items, label = "Result") {
-  if (!items || !items.length) {
-    return `<p>No ${label.toLowerCase()} found.</p>`;
-  }
-  
-  if (items.length === 1) {
-    return `<p>${items[0]}</p>`;
-  }
-  
-  const listItems = items.map(item => `<li>${item}</li>`).join("");
-  return `
-    <p>Found ${items.length} ${label.toLowerCase()}${items.length > 1 ? "s" : ""}:</p>
-    <ul class="results-list">${listItems}</ul>
-  `;
-}
+  const table = document.createElement("table");
+  table.className = "table query-table stack-table";
+  const statLabel = result.stat_label || formatStatLabel(result.stat);
+  const caption = appendText(table, "caption", `${statLabel} archive results`);
+  caption.textContent = result.intent_type === "player_record"
+    ? "Matching match records"
+    : "Matching archive leaders";
 
-// Format player list with links
-function formatPlayerList(players) {
-  if (!players || !players.length) {
-    return "<p>No players found.</p>";
-  }
-  
-  if (players.length === 1) {
-    const player = players[0];
-    return `<p><a href="/international/player/?player_id=${player.player_id}">${player.player_name}</a></p>`;
-  }
-  
-  const listItems = players.map(player => 
-    `<li><a href="/international/player/?player_id=${player.player_id}">${player.player_name}</a></li>`
-  ).join("");
-  
-  return `
-    <p>Found ${players.length} players:</p>
-    <ul class="results-list">${listItems}</ul>
-  `;
-}
+  const thead = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  const headings = result.intent_type === "player_record"
+    ? ["Player", "Season", "Match", statLabel]
+    : [result.intent_type.startsWith("team_") ? "Team" : "Player", statLabel, "Matches"];
+  headings.forEach((heading) => {
+    const th = appendText(headRow, "th", heading);
+    th.scope = "col";
+  });
+  thead.appendChild(headRow);
 
-// Format stat result
-function formatStatResult(value, stat, context = "") {
-  const formattedValue = formatNumber(value);
-  const statLabel = formatStatLabel(stat);
-  return `<p class="result-highlight">${formattedValue} ${statLabel}${context ? ` ${context}` : ""}</p>`;
-}
-
-// Handle successful parse result
-function handleParseSuccess(result) {
-  const { parsed } = result;
-  
-  if (!parsed) {
-    showResults(state.currentQuestion, "<p>Sorry, I couldn't understand that question.</p>");
-    return;
-  }
-  
-  // Handle different types of parsed questions
-  if (parsed.subjects && parsed.subjects.length > 0) {
-    // Question about specific players/teams
-    if (parsed.operator === "highest" || parsed.operator === "lowest") {
-      // Leaderboard-type question
-      showResults(state.currentQuestion, formatStatResult(
-        parsed.value || 0, 
-        parsed.stat || "points",
-        `by ${parsed.subjects.join(", ")}`
-      ));
-    } else if (parsed.operator === "list") {
-      // List-type question
-      showResults(state.currentQuestion, formatSimpleList(parsed.subjects, "Item"));
+  const tbody = document.createElement("tbody");
+  rows.forEach((row) => {
+    const tr = document.createElement("tr");
+    const subjectCell = document.createElement("td");
+    const playerId = row.player_id;
+    const subject = rowValue(row, "player_name", "team_name");
+    if (playerId) {
+      const link = appendText(subjectCell, "a", `${subject}`, "table-link");
+      link.href = `/international/player/?player_id=${encodeURIComponent(playerId)}`;
     } else {
-      // Other player questions
-      showResults(state.currentQuestion, formatSimpleList(parsed.subjects, "Result"));
+      subjectCell.textContent = `${subject}`;
     }
-  } else if (parsed.stat && parsed.value !== undefined) {
-    // Direct stat question
-    showResults(state.currentQuestion, formatStatResult(parsed.value, parsed.stat));
-  } else {
-    // Generic success
-    showResults(state.currentQuestion, "<p>I found an answer to your question.</p>");
-  }
+    tr.appendChild(subjectCell);
+
+    if (result.intent_type === "player_record") {
+      appendText(tr, "td", `${rowValue(row, "season")}`);
+      appendText(tr, "td", `${rowValue(row, "home_squad_name")} vs ${rowValue(row, "away_squad_name")}`);
+    }
+    appendText(tr, "td", formatNumber(rowValue(row, "total_value")), "num");
+    if (result.intent_type !== "player_record") {
+      appendText(tr, "td", `${rowValue(row, "matches_played")}`, "num");
+    }
+    tbody.appendChild(tr);
+  });
+
+  table.append(thead, tbody);
+  const wrapper = document.createElement("div");
+  wrapper.className = "table-wrapper";
+  wrapper.appendChild(table);
+  content.appendChild(wrapper);
 }
 
-// Handle parse guidance (when question needs refinement)
-function handleParseGuidance(result) {
-  const { builder_prefill } = result;
-  
-  if (!builder_prefill) {
-    showResults(state.currentQuestion, "<p>I'm not sure how to answer that. Try rephrasing your question.</p>");
-    return;
+function renderResult(question, result) {
+  if (elements.resultsQuestion) elements.resultsQuestion.textContent = question;
+  if (!elements.resultsContent) return;
+
+  elements.resultsContent.replaceChildren();
+  appendText(elements.resultsContent, "p", result.answer || "No answer is available.", "query-answer");
+  if (result.status === "supported") {
+    renderRows(elements.resultsContent, result);
   }
-  
-  // For now, just show help
-  showHelp();
+
+  if (elements.results) elements.results.hidden = false;
+  if (elements.help) elements.help.hidden = true;
 }
 
-// Parse question
-async function parseQuestion(question) {
-  try {
-    const result = await fetchJson("/api/query/parse", { 
-      question: question,
-      mode: "international" // This would need to be implemented in the API
-    });
-    
-    return result;
-  } catch (error) {
-    console.error("Error parsing question:", error);
-    throw new Error("Unable to process your question right now.");
-  }
-}
-
-// Submit query
 async function submitQuery(question) {
-  if (!question.trim()) {
-    showStatus("Please enter a question.", "error");
+  if (typeof postJson !== "function") {
+    showStatus("The query service is unavailable right now.", "error");
     return;
   }
-  
-  state.currentQuestion = question;
-  showLoadingStatus(["Thinking...", "Analyzing statistics...", "Preparing answer..."], "Processing");
-  
+
+  showLoadingStatus(["Checking the archive…", "Running the query…", "Preparing the answer…"], "Searching");
+
   try {
-    // In a real implementation, we would call the international query API
-    // For now, we'll simulate some responses
-    
-    // Simple keyword matching for demo purposes
-    if (question.toLowerCase().includes("who has the most")) {
-      showResults(question, formatPlayerList([
-        { player_id: 123, player_name: "Susannah PAWI" },
-        { player_id: 456, player_name: "Matilda WOOLLEY" },
-        { player_id: 789, player_name: "Joanna ADAMSKA" }
-      ]));
-    } else if (question.toLowerCase().includes("how many goals") && question.toLowerCase().includes("diamonds")) {
-      showResults(question, formatStatResult(2847, "goals", "scored by Australian Diamonds"));
-    } else if (question.toLowerCase().includes("world cup") && question.toLowerCase().includes("win")) {
-      showResults(question, "<p>Australia has won 11 World Cups in netball.</p>");
-    } else {
-      // Default response
-      showResults(question, "<p>I found some information related to your question about international netball.</p><p>This is a demonstration interface - a full implementation would connect to the international statistics database.</p>");
-    }
-    
+    const result = await postJson("/international/query", { question });
+    renderResult(question, result);
+    const supported = result.status === "supported" && (result.rows || []).length > 0;
+    showStatus(
+      supported ? "Archive answer ready." : "That wording is not supported yet.",
+      supported ? "success" : "error",
+      { kicker: supported ? "Ready" : "Not supported" }
+    );
     trackEvent("international_query_submitted", {
       question_length: question.length,
-      had_results: true
+      had_results: supported ? "true" : "false",
+      query_status: result.status || "unknown"
     });
   } catch (error) {
     showStatus(error.message || "Unable to process your question right now.", "error");
@@ -263,39 +147,25 @@ async function submitQuery(question) {
   }
 }
 
-// Handle form submission
 function handleSubmit(event) {
   event.preventDefault();
-  
-  const question = elements.input.value.trim();
+  const question = elements.input?.value.trim() || "";
   if (!question) {
     showStatus("Please enter a question.", "error");
     return;
   }
-  
-  submitQuery(question);
+  void submitQuery(question);
 }
 
-// Initialize
-function initialize() {
-  // Set up form submission
-  if (elements.form && elements.input) {
-    elements.form.addEventListener("submit", handleSubmit);
-    
-    // Focus the input field
-    elements.input.focus();
-  }
-  
-  // Show help initially
-  showHelp();
-  
-  // Track page view
+function initialise() {
+  elements.form?.addEventListener("submit", handleSubmit);
+  if (elements.help) elements.help.hidden = false;
+  elements.input?.focus();
   trackEvent("international_query_viewed");
 }
 
-// Start initialization when DOM is loaded
 if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", initialize);
+  document.addEventListener("DOMContentLoaded", initialise);
 } else {
-  initialize();
+  initialise();
 }
