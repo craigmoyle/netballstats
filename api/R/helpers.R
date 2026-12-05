@@ -308,7 +308,7 @@ json_success <- function(res, data) {
 
 json_error <- function(res, status, message) {
   res$status <- status
-  list(error = message)
+  list(error = jsonlite::unbox(as.character(message)[[1]]))
 }
 
 parse_optional_int <- function(value, name, minimum = NULL, maximum = NULL) {
