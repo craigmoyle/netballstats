@@ -94,6 +94,21 @@ bad_contract <- query_contract(
 )
 assert_true(isTRUE(inherits(bad_contract, "query_contract_error")), "Invalid comparison should be explicit, not executable.")
 
+all_time_record <- query_contract_from_domestic_builder(list(
+  shape = "record",
+  subjects = NA,
+  subject = NA,
+  stat = "intercepts",
+  seasons = NA,
+  filters = NA,
+  logical_operator = NA,
+  limit = 12L
+))
+assert_true(identical(all_time_record$scope, "all_time"),
+            "Plumber NA defaults must not turn an all-time record builder request into a match query.")
+assert_true(!length(all_time_record$subjects),
+            "Plumber NA subjects must not become a literal subject name.")
+
 if (requireNamespace("jsonlite", quietly = TRUE)) {
   captured_combination_query <- NULL
   env <- new.env(parent = globalenv())

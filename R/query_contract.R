@@ -220,10 +220,18 @@ query_contract_from_domestic_builder <- function(body, limit = 12L) {
   shape <- query_contract_scalar(body$shape)
   ranking <- if (identical(shape, "lowest")) "lowest" else "highest"
   if (shape %in% c("highest", "lowest")) shape <- "record"
-  subjects <- if (is.null(body$subjects)) character() else as.character(unlist(body$subjects))
+  subjects <- if (is.null(body$subjects) || !length(body$subjects) || all(is.na(body$subjects))) {
+    character()
+  } else {
+    as.character(unlist(body$subjects))
+  }
   subject <- query_contract_scalar(body$subject)
   if (!length(subjects) && !is.null(subject)) subjects <- subject
-  seasons <- body$seasons %||% integer()
+  seasons <- if (is.null(body$seasons) || !length(body$seasons) || all(is.na(body$seasons))) {
+    integer()
+  } else {
+    body$seasons
+  }
   scope <- if (identical(shape, "record")) {
     if (length(subjects)) "match" else if (length(seasons) == 1L) "season" else "all_time"
   } else NULL
