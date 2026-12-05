@@ -1362,13 +1362,13 @@ function(season = "", seasons = "", team_id = "", round = "", res) {
     metadata_map <- setNames(metadata$value, metadata$key)
 
     list(
-      total_matches = match_summary$total_matches[[1]],
-      total_venues = match_summary$total_venues[[1]],
-      total_teams = team_summary$total_teams[[1]],
-      total_players = player_summary$total_players[[1]],
-      total_goals = round(as.numeric(goals_summary$total_goals[[1]]), 0),
-      refreshed_at = metadata_map[["refreshed_at"]] %||% NA_character_,
-      build_mode = metadata_map[["build_mode"]] %||% "production"
+      total_matches = jsonlite::unbox(match_summary$total_matches[[1]]),
+      total_venues = jsonlite::unbox(match_summary$total_venues[[1]]),
+      total_teams = jsonlite::unbox(team_summary$total_teams[[1]]),
+      total_players = jsonlite::unbox(player_summary$total_players[[1]]),
+      total_goals = jsonlite::unbox(round(as.numeric(goals_summary$total_goals[[1]]), 0)),
+      refreshed_at = jsonlite::unbox(metadata_map[["refreshed_at"]] %||% NA_character_),
+      build_mode = jsonlite::unbox(metadata_map[["build_mode"]] %||% "production")
     )
   }, error = function(error) {
     handle_request_error(error, res)
