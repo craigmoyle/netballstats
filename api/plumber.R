@@ -1004,7 +1004,7 @@ build_player_profile_payload <- function(player_row, stats_rows, identity_row = 
 #* @get /live
 #* @get /api/live
 function() {
-  list(status = "ok")
+  list(status = jsonlite::unbox("ok"))
 }
 
 #* @get /ready
@@ -1015,7 +1015,10 @@ function(res) {
     return(json_error(res, 503, readiness$error))
   }
 
-  list(status = "ok", database = "ok")
+  list(
+    status = jsonlite::unbox("ok"),
+    database = jsonlite::unbox("ok")
+  )
 }
 
 #* @get /health
