@@ -30,9 +30,11 @@ parse_natural_language_question <- function(question_text, conn = NULL) {
     stat = NULL,
     operator = NULL,
     threshold = NULL,
+    comparison = NULL,
+    ranking = NULL,
     opponent_name = NULL,
     season = NULL,
-    raw_query = question_text
+    seasons = NULL
   )
 
   # Step 1: Detect operator type and extract threshold if applicable
@@ -45,7 +47,14 @@ parse_natural_language_question <- function(question_text, conn = NULL) {
     threshold_value <- extract_threshold(text)
     if (!is.null(threshold_value)) {
       parsed$threshold <- threshold_value
+      parsed$comparison <- extract_threshold_comparison(text)
     }
+  }
+
+  if (grepl("\\blowest\\b|\\bfewest\\b", text)) {
+    parsed$ranking <- "lowest"
+  } else if (grepl("\\bhighest\\b|\\bmost\\b", text)) {
+    parsed$ranking <- "highest"
   }
 
   if (is.null(parsed$operator)) {
@@ -92,6 +101,7 @@ parse_natural_language_question <- function(question_text, conn = NULL) {
   # Step 5: Extract season (optional, defaults to NULL which means current season)
   season_result <- extract_season(text)
   parsed$season <- season_result$season
+  parsed$seasons <- if (is.null(season_result$season)) extract_query_years(text) else c(season_result$season)
 
   # Success!
   list(
@@ -109,7 +119,8 @@ parse_natural_language_question <- function(question_text, conn = NULL) {
 # @param text Character: lowercased, trimmed question text
 # @return List with operator (string) and threshold (NULL, set by extract_threshold separately)
 extract_operator <- function(text) {
-  # "which players|which teams|list players|list teams" → list (check FIRST, before "record")
+  # Plural list wording remains a legacy parser shape; parsed$ranking carries
+  # the unambiguous highest/lowest direction into the shared contract.
   if (grepl("\\b(which|list)\\s+(players|teams|young players)\\b", text)) {
     return(list(operator = "list", threshold = NULL))
   }
@@ -159,6 +170,21 @@ extract_operator <- function(text) {
   # If no clear operator found but text contains a stat, default to "highest"
   # (e.g., "Team X stat?" or "Player Y stat per game?" → highest)
   return(list(operator = "highest", threshold = NULL))
+}
+
+extract_threshold_comparison <- function(text) {
+  if (grepl("\\b(at most|less than or equal to)\\b", text)) return("lte")
+  if (grepl("\\b(fewer than|less than|under)\\b", text)) return("lt")
+  if (grepl("\\b(more than|over)\\b", text)) return("gt")
+  if (grepl("\\b(exactly|equal to)\\b", text)) return("eq")
+  "gte"
+}
+
+extract_query_years <- function(text) {
+  matches <- regmatches(text, gregexpr("\\b20[0-9]{2}\\b", text, perl = TRUE))[[1]]
+  if (!length(matches)) return(NULL)
+  years <- as.integer(matches)
+  sort(unique(years[years >= 2008L & years <= 2100L]))
 }
 
 # Extract numeric threshold from count-based questions
@@ -369,8 +395,8 @@ extract_subject <- function(text) {
     }
   }
 
-  # Look for "[subject]'s" or "[subject]'s"
-  possessive_pattern <- "\\b([A-Za-z]+)'s\\s+(?:highest|lowest|best|total)"
+  # Look for a full possessive subject before highest/lowest/best/total.
+  possessive_pattern <- "(?:what\\s+is\\s+)?(.+?)'s\\s+(?:highest|lowest|best|total)"
   possessive_match <- regmatches(text, regexec(possessive_pattern, text))
   if (length(possessive_match[[1]]) > 1) {
     subject <- trimws(possessive_match[[1]][2])

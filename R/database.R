@@ -44,6 +44,18 @@ database_backend <- function() {
   "postgres"
 }
 
+atomic_save_rds <- function(value, path, compress = "xz") {
+  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+  temporary <- paste0(path, ".tmp-", Sys.getpid(), "-", as.integer(runif(1L, 1, 1000000)))
+  on.exit(unlink(temporary), add = TRUE)
+  saveRDS(value, temporary, compress = compress)
+  readRDS(temporary)
+  if (!file.rename(temporary, path)) {
+    stop("Could not atomically replace cache file: ", path, call. = FALSE)
+  }
+  invisible(path)
+}
+
 parse_database_url <- function(url) {
   parsed <- httr::parse_url(url)
   scheme <- tolower(parsed$scheme %||% "")

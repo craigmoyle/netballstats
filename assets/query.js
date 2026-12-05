@@ -1,11 +1,11 @@
 const config = window.NETBALL_STATS_CONFIG || {};
 const API_BASE_URL = (config.apiBaseUrl || "/api").replace(/\/$/, "");
 const {
-  buildUrl,
+  fetchJson,
+  postJson = (path, body) => fetchJson(path, body),
   buildSurfaceCitationText,
   bindSurfaceCitationCopy,
   clearEmptyTableState = () => {},
-  fetchJson,
   getMeta,
   formatDate,
   formatNumber,
@@ -1099,13 +1099,9 @@ function renderResult(result) {
   });
 }
 
-function updateUrl(question) {
+function updateUrl() {
   const url = new URL(window.location.href);
-  if (question) {
-    url.searchParams.set("q", question);
-  } else {
-    url.searchParams.delete("q");
-  }
+  url.searchParams.delete("q");
   window.history.replaceState({}, "", url);
 }
 
@@ -1113,21 +1109,7 @@ let questionRunning = false;
 
 async function tryParseQuestion(question) {
   try {
-    const response = await fetch(buildUrl("/query/parse"), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Accept": "application/json"
-      },
-      body: JSON.stringify({ question })
-    });
-
-    if (!response.ok) {
-      return { success: false, error: "Parser request failed", confidence: "LOW" };
-    }
-
-    const data = await response.json();
-    return data;
+    return await postJson("/query/parse", { question });
   } catch (error) {
     return { success: false, error: error.message || "Parse request error", confidence: "LOW" };
   }
@@ -1218,7 +1200,7 @@ async function runQuestion(question, source = "manual") {
       return;
     }
 
-    const result = await fetchJson("/query", { question: trimmed, limit: 12 });
+    const result = await postJson("/query", { question: trimmed, limit: 12 });
     renderResult(result);
     updateUrl(trimmed);
     trackEvent("ask_stats_completed", {
@@ -1824,7 +1806,7 @@ async function submitBuilderQuery() {
       limit: 12
     };
 
-    const result = await fetchJson("/query", requestBody);
+    const result = await postJson("/query", requestBody);
 
     renderResult(result);
     closeBuilderModal();

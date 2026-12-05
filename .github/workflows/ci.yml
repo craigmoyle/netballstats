@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # actions/setup-node v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run verify
+      - name: Validate VPS deployment artifacts
+        run: |
+          env_file=$(mktemp)
+          trap 'rm -f "$env_file"' EXIT
+          cat > "$env_file" <<'EOF'
+          STATS_PRIMARY_DOMAIN=statsball.example
+          POSTGRES_ADMIN_PASSWORD=admin
+          STATS_DB_OWNER_PASSWORD=owner
+          STATS_API_DB_PASSWORD=api
+          STATS_TELEMETRY_WRITER_PASSWORD=writer
+          STATS_TELEMETRY_REPORT_PASSWORD=reporter
+          EOF
+          chmod 0600 "$env_file"
+          bash -n deploy/vps/deploy.sh deploy/vps/github-deploy-receiver.sh scripts/test_vps_deploy.sh
+          docker compose --env-file "$env_file" -f deploy/vps/compose.yaml --profile jobs config -q
+          ./scripts/test_vps_deploy.sh
+          ./scripts/test_github_deploy_receiver.sh
+          docker build -f deploy/vps/Dockerfile.web -t netball-stats-web:ci .
+          docker run --rm --entrypoint caddy netball-stats-web:ci validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+  postgres-contract-and-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: netballstats
+          POSTGRES_USER: netballstats_ci
+          POSTGRES_PASSWORD: netballstats_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U netballstats_ci -d netballstats"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # actions/setup-node v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+      - name: Load bounded PostgreSQL fixture
+        run: |
+          docker run --rm --network host \
+            -e PGPASSWORD=netballstats_ci \
+            -v "$PWD/scripts/ci_postgres_fixture.sql:/fixture.sql:ro" \
+            postgres:16-alpine \
+            psql -v ON_ERROR_STOP=1 \
+              -h 127.0.0.1 -U netballstats_ci -d netballstats -f /fixture.sql
+
+      - name: Build API image
+        run: docker build --tag netballstats-api:ci .
+
+      - name: Run database-free R correctness suites
+        run: |
+          docker run --rm netballstats-api:ci Rscript scripts/test_scoring_contract.R
+          docker run --rm netballstats-api:ci Rscript scripts/test_query_contract.R
+          docker run --rm netballstats-api:ci Rscript scripts/test_international_refresh.R
+          docker run --rm netballstats-api:ci Rscript scripts/build_international_database_test.R
+          docker run --rm netballstats-api:ci Rscript scripts/test_build_database_memory_guard.R
+          docker run --rm netballstats-api:ci Rscript scripts/test_player_reference_data.R
+          docker run --rm netballstats-api:ci Rscript scripts/test_bootstrap_fixtures.R
+
+      - name: Start API against disposable PostgreSQL
+        run: |
+          docker run --detach --name netballstats-ci-api --network host \
+            -e NETBALL_STATS_DATABASE_URL='postgresql://netballstats_ci:netballstats_ci@127.0.0.1:5432/netballstats?sslmode=disable' \
+            -e NETBALL_STATS_REQUEST_TELEMETRY=false \
+            -e NETBALL_STATS_RATE_LIMIT_MAX_REQUESTS=500 \
+            netballstats-api:ci
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:8000/ready >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs netballstats-ci-api
+          exit 1
+
+      - name: Run PostgreSQL API contract checks
+        env:
+          NETBALL_STATS_API_BASE_URL: http://127.0.0.1:8000
+        run: npm run test:api
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run browser journeys
+        env:
+          NETBALL_STATS_API_BASE_URL: http://127.0.0.1:8000
+        run: npm run test:browser
+
+      - name: Show API logs on failure
+        if: failure()
+        run: docker logs netballstats-ci-api 2>/dev/null || true

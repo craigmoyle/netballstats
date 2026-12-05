@@ -14,12 +14,7 @@ const assetOutputDir = path.join(outputDir, 'assets');
 
 const staticEntries = ['changelog', 'home-court-advantage', 'ideas', 'index.html', 'compare', 'league-composition', 'nwar', 'player', 'players', 'query', 'round', 'round-preview', 'scoreflow', 'team-logos', 'international'];
 const htmlEntries = ['changelog/index.html', 'home-court-advantage/index.html', 'ideas/index.html', 'index.html', 'compare/index.html', 'league-composition/index.html', 'nwar/index.html', 'player/index.html', 'players/index.html', 'query/index.html', 'round/index.html', 'round-preview/index.html', 'scoreflow/index.html', 'international/index.html', 'international/players/index.html', 'international/player/index.html', 'international/query/index.html', 'international/compare/index.html'];
-const fingerprintedAssets = ['app.js', 'charts.js', 'compare.js', 'config.js', 'home-court-advantage.js', 'ideas.js', 'league-composition.js', 'nwar.js', 'player.js', 'players.js', 'query.js', 'round.js', 'round-preview.js', 'scoreflow.js', 'styles.css', 'styles-query.css', 'styles-international.css', 'telemetry.js', 'theme.js', 'international.js', 'international-players.js', 'international-player.js', 'international-query.js', 'international-compare.js'];
-
-const CSS_SPLIT_RANGES = {
-  query: [[3963, 4987], [5870, 6348]],
-  international: [[6350, null]]
-};
+const fingerprintedAssets = ['app.js', 'charts.js', 'compare.js', 'config.js', 'home-court-advantage.js', 'ideas.js', 'league-composition.js', 'nwar.js', 'player-shared.js', 'player.js', 'players.js', 'query.js', 'round.js', 'round-preview.js', 'scoreflow.js', 'styles.css', 'styles-query.css', 'styles-international.css', 'telemetry.js', 'theme.js', 'international.js', 'international-players.js', 'international-player.js', 'international-query.js', 'international-compare.js'];
 
 const htmlExtraStylesheets = {
   'query/index.html': ['styles-query.css'],
@@ -31,35 +26,42 @@ const htmlExtraStylesheets = {
 };
 
 const hashContent = (content) => createHash('sha256').update(content).digest('hex').slice(0, 10);
-const buildAssetFingerprint = (assetContents) => hashContent(
-  fingerprintedAssets.map((assetName) => assetContents.get(assetName)).join('\0')
-);
-const fingerprintName = (assetName, buildId) => {
+const fingerprintName = (assetName, content) => {
   const parsed = path.parse(assetName);
-  return `${parsed.name}.${buildId}${parsed.ext}`;
+  return `${parsed.name}.${hashContent(content)}${parsed.ext}`;
 };
 
-function extractCssRanges(source, ranges) {
-  const lines = source.split('\n');
-  return ranges
-    .map(([start, end]) => lines.slice(start - 1, end ?? lines.length).join('\n'))
-    .filter(Boolean)
-    .join('\n\n');
-}
+function splitMarkedCss(source) {
+  const sections = new Map();
+  let core = source;
+  const markerPattern = /\/\* build:(query|international):(start|end) \*\//g;
+  const markers = [...source.matchAll(markerPattern)];
 
-function removeCssRanges(source, allRangeGroups) {
-  const lines = source.split('\n');
-  const skip = new Set();
-
-  for (const ranges of Object.values(allRangeGroups)) {
-    for (const [start, end] of ranges) {
-      for (let index = start - 1; index < (end ?? lines.length); index += 1) {
-        skip.add(index);
-      }
+  for (const name of ['query', 'international']) {
+    const starts = markers.filter((marker) => marker[1] === name && marker[2] === 'start');
+    const ends = markers.filter((marker) => marker[1] === name && marker[2] === 'end');
+    if (!starts.length || starts.length !== ends.length) {
+      throw new Error(`Missing or unbalanced ${name} CSS build markers.`);
     }
+
+    const chunks = [];
+    for (let index = 0; index < starts.length; index += 1) {
+      const start = starts[index];
+      const end = ends[index];
+      if (start.index > end.index) {
+        throw new Error(`Invalid ${name} CSS build marker order.`);
+      }
+      chunks.push(source.slice(start.index + start[0].length, end.index));
+    }
+    sections.set(name, chunks.join('\n\n'));
   }
 
-  return lines.filter((_, index) => !skip.has(index)).join('\n');
+  for (const name of ['query', 'international']) {
+    const blockPattern = new RegExp(`\\/\\* build:${name}:start \\*\\/[\\s\\S]*?\\/\\* build:${name}:end \\*\\/`, 'g');
+    core = core.replace(blockPattern, '');
+  }
+
+  return { core, sections };
 }
 
 async function minifyAsset(assetName, content) {
@@ -136,9 +138,7 @@ for (const svgName of shareSvgNames) {
 }
 
 const fullCssSource = await readFile(path.join(assetSourceDir, 'styles.css'), 'utf8');
-const stylesQuerySource = extractCssRanges(fullCssSource, CSS_SPLIT_RANGES.query);
-const stylesInternationalSource = extractCssRanges(fullCssSource, CSS_SPLIT_RANGES.international);
-const stylesCoreSource = removeCssRanges(fullCssSource, CSS_SPLIT_RANGES);
+const { core: stylesCoreSource, sections: cssSections } = splitMarkedCss(fullCssSource);
 
 const assetContents = new Map();
 for (const assetName of fingerprintedAssets) {
@@ -146,23 +146,34 @@ for (const assetName of fingerprintedAssets) {
   if (assetName === 'styles.css') {
     rawContent = Buffer.from(stylesCoreSource, 'utf8');
   } else if (assetName === 'styles-query.css') {
-    rawContent = Buffer.from(stylesQuerySource, 'utf8');
+    rawContent = Buffer.from(cssSections.get('query'), 'utf8');
   } else if (assetName === 'styles-international.css') {
-    rawContent = Buffer.from(stylesInternationalSource, 'utf8');
+    rawContent = Buffer.from(cssSections.get('international'), 'utf8');
   } else {
     rawContent = await readFile(path.join(assetSourceDir, assetName));
   }
   assetContents.set(assetName, await minifyAsset(assetName, rawContent));
 }
 
-const buildId = buildAssetFingerprint(assetContents);
+const chartsAssetName = fingerprintName('charts.js', assetContents.get('charts.js'));
+const configContent = assetContents.get('config.js').toString('utf8').replaceAll(
+  '__CHARTS_ASSET_URL__',
+  `/assets/${chartsAssetName}`
+);
+assetContents.set('config.js', Buffer.from(configContent, 'utf8'));
+
 const assetManifest = new Map();
+const assetFingerprints = new Map();
 for (const assetName of fingerprintedAssets) {
   const content = assetContents.get(assetName);
-  const outputName = fingerprintName(assetName, buildId);
+  const outputName = fingerprintName(assetName, content);
+  assetFingerprints.set(assetName, outputName);
   assetManifest.set(`/assets/${assetName}`, `/assets/${outputName}`);
   assetManifest.set(`assets/${assetName}`, `assets/${outputName}`);
-  await writeFile(path.join(assetOutputDir, outputName), content);
+}
+
+for (const assetName of fingerprintedAssets) {
+  await writeFile(path.join(assetOutputDir, assetFingerprints.get(assetName)), assetContents.get(assetName));
 }
 
 for (const htmlEntry of htmlEntries) {

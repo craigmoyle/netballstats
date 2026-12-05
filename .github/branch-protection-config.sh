@@ -73,6 +73,8 @@ cat << 'EOF' > /tmp/branch_protection.json
   "required_status_checks": {
     "strict": true,
     "contexts": [
+      "CI / frontend",
+      "CI / postgres-contract-and-browser",
       "Scan container image / scan"
     ]
   },
@@ -115,6 +117,8 @@ echo "  ✓ Require approval of the most recent push"
 echo "  ✓ Require conversation resolution before merging"
 echo "  ✓ Require linear history (no merge commits)"
 echo "  ✓ Require status checks to pass before merging (strict mode)"
+echo "    - CI / frontend"
+echo "    - CI / postgres-contract-and-browser"
 echo "    - Scan container image / scan"
 echo "  ✓ Prevent force pushes"
 echo "  ✓ Prevent deletion"
@@ -134,11 +138,12 @@ echo "  5. Approve and merge when ready"
 echo ""
 echo -e "${YELLOW}Status Check Details:${NC}"
 echo ""
+echo "  CI / frontend"
+echo "    - Builds, verifies and source-checks the static product"
+echo "  CI / postgres-contract-and-browser"
+echo "    - Runs R correctness, PostgreSQL contracts and 18-page Chromium journeys"
 echo "  Scan container image / scan"
-echo "    - Runs on every pull request"
 echo "    - Scans container images for HIGH/CRITICAL vulnerabilities"
-echo "    - Optimized: skips Docker build for frontend-only changes"
-echo "    - Required check: must pass before merge"
 echo ""
 
 ###############################################################################

@@ -831,6 +831,16 @@ international_query_stat <- function(question, available_stats) {
 
   aliases <- c(
     aliases,
+    if ("gain" %in% available_stats) list(
+      list(stat = "gain", alias = "gains")
+    ),
+    if ("goalAssists" %in% available_stats) list(
+      list(stat = "goalAssists", alias = "goal assists"),
+      list(stat = "goalAssists", alias = "assists")
+    ),
+    if ("intercepts" %in% available_stats) list(
+      list(stat = "intercepts", alias = "interceptions")
+    ),
     if ("goals" %in% available_stats) list(
       list(stat = "goals", alias = "points"),
       list(stat = "goals", alias = "scoring"),
@@ -986,6 +996,66 @@ international_query_stat_label <- function(stat) {
   query_stat_label(stat %||% "wins")
 }
 
+parse_international_query_contract <- function(question, entities, available_stats) {
+  question <- international_query_text(question)
+  if (!nzchar(question)) {
+    return(list(status = "unsupported", reason = "question is required.", contract = NULL))
+  }
+
+  text <- tolower(question)
+  stat <- international_query_stat(question, available_stats)
+  seasons <- international_query_seasons(question)
+  ranking <- if (grepl("\\b(lowest|fewest|least)\\b", text)) "lowest" else "highest"
+  threshold <- international_query_threshold(question)
+  player_match <- international_query_match_entity(question, entities$players, "player")
+  team_match <- international_query_match_entity(question, entities$teams, "team")
+
+  contract <- if (grepl("\\b(wins|win|won|victories|victory)\\b", text) && grepl("\\bagainst\\b", text)) {
+    opponent_text <- sub("^.*\\bagainst\\s+", "", text)
+    opponent <- international_query_match_entity(question, entities$teams, "team", opponent_text)
+    if (is.null(opponent)) return(list(status = "unsupported", reason = "I could not identify the opponent in that question.", contract = NULL))
+    query_contract(
+      domain = "international", shape = "team_wins", stat = "wins",
+      ranking = ranking, opponent_id = opponent$row$squad_id[[1]],
+      opponent_name = opponent$name, seasons = seasons, subject_type = "teams"
+    )
+  } else if (!is.null(player_match) && !is.null(stat) && grepl("\\b(highest|lowest|record|most|fewest|game|match)\\b", text)) {
+    query_contract(
+      domain = "international", shape = "player_record", subject_type = "player",
+      subject_id = player_match$row$player_id[[1]], subjects = player_match$name,
+      stat = stat, ranking = ranking, seasons = seasons
+    )
+  } else if (!is.null(stat) && grepl("\\b(which|what)\\s+teams?\\b", text)) {
+    query_contract(
+      domain = "international", shape = "team_leaders", subject_type = "teams",
+      stat = stat, ranking = ranking, seasons = seasons,
+      comparison = threshold$operator %||% NULL, threshold = threshold$value %||% NULL
+    )
+  } else if (!is.null(stat) && (grepl("\\b(which|who|show|list)\\s+", text) || !is.null(threshold))) {
+    query_contract(
+      domain = "international", shape = "player_leaders", subject_type = "players",
+      subjects = if (!is.null(player_match)) player_match$name else character(),
+      team_id = if (!is.null(team_match)) team_match$row$squad_id[[1]] else NULL,
+      stat = stat, ranking = ranking, seasons = seasons,
+      comparison = threshold$operator %||% NULL, threshold = threshold$value %||% NULL
+    )
+  } else {
+    NULL
+  }
+
+  if (is.null(contract)) {
+    return(list(
+      status = "unsupported",
+      reason = "That international question is not supported yet. Try asking who has the most of a stat, a player's highest match, or team wins against an opponent.",
+      contract = NULL
+    ))
+  }
+  if (inherits(contract, "query_contract_error")) {
+    return(list(status = "unsupported", reason = contract$reason, contract = NULL))
+  }
+  list(status = "supported", contract = contract)
+}
+
 international_query_answer <- function(question, intent_type, rows, stat = NULL) {
   if (!nrow(rows)) return("No matching international archive data was found.")
   first <- rows[1, , drop = FALSE]
@@ -1006,46 +1076,33 @@ answer_international_query <- function(conn, question) {
     return(list(status = jsonlite::unbox("unsupported"), answer = jsonlite::unbox("International archive data is unavailable."), rows = list()))
   }
 
-  entities <- international_query_entities(conn)
-  available_stats <- international_query_available_stats(conn)
-  text <- tolower(question)
-  stat <- international_query_stat(question, available_stats)
-  seasons <- international_query_seasons(question)
-  ranking <- if (grepl("\\b(lowest|fewest|least)\\b", text)) "lowest" else "highest"
-  threshold <- international_query_threshold(question)
-  player_match <- international_query_match_entity(question, entities$players, "player")
-  team_match <- international_query_match_entity(question, entities$teams, "team")
-
-  if (grepl("\\b(wins|win|won|victories|victory)\\b", text) && grepl("\\bagainst\\b", text)) {
-    opponent_text <- sub("^.*\\bagainst\\s+", "", text)
-    opponent <- international_query_match_entity(question, entities$teams, "team", opponent_text)
-    if (is.null(opponent)) {
-      return(list(status = jsonlite::unbox("unsupported"), answer = jsonlite::unbox("I could not identify the opponent in that question."), rows = list()))
-    }
-    rows <- international_query_team_wins(conn, opponent$row$squad_id[[1]], seasons, ranking)
-    intent_type <- "team_wins"
-    stat <- "wins"
-  } else if (!is.null(player_match) && !is.null(stat) && grepl("\\b(highest|lowest|record|most|fewest|game|match)\\b", text)) {
-    rows <- international_query_player_record(conn, player_match$row$player_id[[1]], stat, seasons, ranking)
-    intent_type <- "player_record"
-  } else if (!is.null(stat) && grepl("\\b(which|what)\\s+teams?\\b", text)) {
-    rows <- international_query_leaders(conn, stat, seasons, ranking, subject_type = "team")
-    intent_type <- "team_leaders"
-  } else if (!is.null(stat) && (grepl("\\b(which|who|show|list)\\s+", text) || !is.null(threshold))) {
-    rows <- international_query_leaders(
-      conn, stat, seasons, ranking,
-      team_id = if (!is.null(team_match)) team_match$row$squad_id[[1]] else NULL,
-      threshold = threshold,
-      subject_type = "player"
-    )
-    intent_type <- "player_leaders"
-  } else {
+  parsed <- parse_international_query_contract(
+    question,
+    international_query_entities(conn),
+    international_query_available_stats(conn)
+  )
+  if (!identical(parsed$status, "supported") || inherits(parsed$contract, "query_contract_error")) {
     return(list(
       status = jsonlite::unbox("unsupported"),
-      answer = jsonlite::unbox("That international question is not supported yet. Try asking who has the most of a stat, a player's highest match, or team wins against an opponent."),
+      answer = jsonlite::unbox(parsed$reason %||% "That international question is not supported yet."),
       rows = list()
     ))
   }
+
+  contract <- parsed$contract
+  intent_type <- contract$shape
+  stat <- contract$stat
+  threshold <- if (is.null(contract$threshold)) NULL else list(
+    operator = contract$comparison,
+    value = contract$threshold
+  )
+  rows <- switch(
+    contract$shape,
+    team_wins = international_query_team_wins(conn, contract$opponent_id, contract$seasons, contract$ranking),
+    player_record = international_query_player_record(conn, contract$subject_id, contract$stat, contract$seasons, contract$ranking),
+    team_leaders = international_query_leaders(conn, contract$stat, contract$seasons, contract$ranking, threshold = threshold, subject_type = "team"),
+    player_leaders = international_query_leaders(conn, contract$stat, contract$seasons, contract$ranking, team_id = contract$team_id, threshold = threshold, subject_type = "player")
+  )
 
   if (!nrow(rows)) {
     return(list(

@@ -6,127 +6,64 @@ api_log <- function(level = "INFO", msg) {
   cat(sprintf("[%s] %s: %s\n", timestamp, level, msg))
 }
 
-api_log("INFO", "=== INTERNATIONAL NETBALL DATABASE BUILD ===")
-api_log("INFO", sprintf("Timestamp: %s", Sys.time()))
-api_log("INFO", sprintf("Process ID: %s", Sys.getpid()))
-api_log("INFO", sprintf("Working directory: %s", getwd()))
-api_log("INFO", sprintf("R version: %s", R.version.string))
-
 # International Netball Database Builder
 #
 # This script builds the international netball database using the netballR package
 # to fetch data from Champion Data for Australian Diamonds and other international
 # competitions.
 
-suppressPackageStartupMessages({
-  library(DBI)
-  library(dplyr)
-  library(purrr)
-  library(netballR)
-  library(RPostgres)
-  library(httr)
-  library(jsonlite)
-})
-
-script_path <- function() {
-  file_arg <- grep("^--file=", commandArgs(), value = TRUE)
-  if (!length(file_arg)) {
-    return(normalizePath(".", mustWork = FALSE))
+require_international_refresh_packages <- function() {
+  required <- c("DBI", "dplyr", "purrr", "netballR", "RPostgres", "httr", "jsonlite")
+  missing <- required[!vapply(required, requireNamespace, logical(1), quietly = TRUE)]
+  if (length(missing)) {
+    stop("Missing international refresh packages: ", paste(missing, collapse = ", "), call. = FALSE)
   }
 
-  normalizePath(sub("^--file=", "", file_arg[[1]]), mustWork = FALSE)
+  suppressPackageStartupMessages({
+    library(DBI)
+    library(dplyr)
+    library(purrr)
+    library(netballR)
+    library(RPostgres)
+    library(httr)
+    library(jsonlite)
+  })
+
+  invisible(TRUE)
+}
+
+script_path <- function() {
+  frame_files <- vapply(sys.frames(), function(frame) {
+    if (is.null(frame$ofile)) return("")
+    as.character(frame$ofile[[1]])
+  }, character(1))
+  frame_files <- frame_files[basename(frame_files) == "build_international_database.R"]
+  if (length(frame_files)) {
+    return(normalizePath(frame_files[[length(frame_files)]], mustWork = TRUE))
+  }
+
+  file_arg <- grep("^--file=", commandArgs(), value = TRUE)
+  if (length(file_arg)) {
+    return(normalizePath(sub("^--file=", "", file_arg[[1]]), mustWork = TRUE))
+  }
+
+  normalizePath(file.path("scripts", "build_international_database.R"), mustWork = TRUE)
 }
 
 repo_root_path <- normalizePath(file.path(dirname(script_path()), ".."), mustWork = FALSE)
 source(file.path(repo_root_path, "R", "database.R"), local = TRUE)
+source(file.path(repo_root_path, "R", "international_refresh.R"), local = TRUE)
 source(file.path(repo_root_path, "R", "bootstrap_fixtures.R"), local = TRUE)
 source(file.path(repo_root_path, "R", "player_reference.R"), local = TRUE)
 source(file.path(repo_root_path, "api", "R", "helpers.R"), local = TRUE)
-config_path <- file.path(repo_root_path, "config", "international_competitions.csv")
-sample_mode <- identical(tolower(Sys.getenv("NETBALL_STATS_INTERNATIONAL_SAMPLE", "false")), "true")
 
-if (!nzchar(Sys.getenv("NETBALL_STATS_DB_STATEMENT_TIMEOUT_MS", ""))) {
-  Sys.setenv(NETBALL_STATS_DB_STATEMENT_TIMEOUT_MS = "0")
-}
-
-# Database connection function
-connect_db <- function() {
-  db_host <- Sys.getenv("NETBALL_STATS_DB_HOST", "localhost")
-  db_port <- Sys.getenv("NETBALL_STATS_DB_PORT", "5432")
-  db_name <- Sys.getenv("NETBALL_STATS_DB_NAME", "netballstats")
-  db_user <- Sys.getenv("NETBALL_STATS_DB_USER", "netballstatsadmin")
-  db_password <- Sys.getenv("NETBALL_STATS_DB_PASSWORD", "")
-  require_db_connection <- identical(tolower(Sys.getenv("NETBALL_STATS_REQUIRE_DB_CONNECTION", "false")), "true")
-  
-  api_log("INFO", "== DATABASE CONNECTION ATTEMPT ==")
-  api_log("INFO", sprintf("Host: %s", db_host))
-  api_log("INFO", sprintf("Port: %s", db_port))
-  api_log("INFO", sprintf("Database: %s", db_name))
-  api_log("INFO", sprintf("User: %s", db_user))
-  api_log("INFO", sprintf("Password provided: %s", ifelse(nzchar(db_password), "YES", "NO")))
-  
-  # Check if DB connection is required in production mode
-  if (nchar(db_password) == 0) {
-    if (require_db_connection) {
-      api_log("ERROR", "No database password provided. NETBALL_STATS_REQUIRE_DB_CONNECTION is true; exiting.")
-      stop("Database connection required but password not provided.", call. = FALSE)
-    } else {
-      api_log("INFO", "No database password provided. Running in demonstration mode.")
-      return(NULL)
-    }
-  }
-  
-  api_log("INFO", "Attempting database connection...")
-  
-  tryCatch({
-    con <- dbConnect(
-      RPostgres::Postgres(),
-      host = db_host,
-      port = as.integer(db_port),
-      dbname = db_name,
-      user = db_user,
-      password = db_password,
-      bigint = "integer",
-      timezone = "UTC"
-    )
-    api_log("INFO", "Database connection SUCCESSFUL")
-    
-    # Apply statement timeout if set
-    statement_timeout_ms <- Sys.getenv("NETBALL_STATS_DB_STATEMENT_TIMEOUT_MS", "")
-    if (nzchar(statement_timeout_ms)) {
-      dbExecute(con, sprintf("SET statement_timeout = %s", statement_timeout_ms))
-    }
-    
-    # Test the connection with a simple query
-    test_result <- dbGetQuery(con, "SELECT current_database(), current_user")
-    api_log("INFO", sprintf("Connected to database: %s", test_result[1,1]))
-    api_log("INFO", sprintf("Connected as user: %s", test_result[1,2]))
-    
-    return(con)
-  }, error = function(e) {
-    error_msg <- sprintf("Database connection FAILED: %s", conditionMessage(e))
-    api_log("ERROR", error_msg)
-    if (require_db_connection) {
-      stop(error_msg, call. = FALSE)
-    }
-    return(NULL)
-  })
-}
-
-# Wrapper for netballR API calls with consistent error handling
-# Returns list(success=TRUE, data=result) or list(success=FALSE, error=msg)
 wrap_netball_api_call <- function(fn, ..., operation = "API call") {
-  tryCatch({
-    result <- fn(...)
-    list(success = TRUE, data = result)
-  }, error = function(e) {
-    api_log("ERROR", sprintf("%s failed: %s", operation, conditionMessage(e)))
-    list(success = FALSE, error = conditionMessage(e), data = NULL)
-  }, warning = function(w) {
-    api_log("WARN", sprintf("%s warning: %s", operation, conditionMessage(w)))
-    # Don't stop on warning, allow caller to decide
-    invokeRestart("muffleWarning")
-  })
+  tryCatch(
+    fn(...),
+    error = function(e) {
+      stop(sprintf("%s failed: %s", operation, conditionMessage(e)), call. = FALSE)
+    }
+  )
 }
 
 # Get competitions across all supported international sources
@@ -134,8 +71,7 @@ get_all_international_competitions <- function() {
   api_log("INFO", "Discovering all international netball competitions...")
 
   if (!requireNamespace("netballR", quietly = TRUE)) {
-    api_log("ERROR", "netballR package NOT FOUND")
-    return(data.frame())
+    stop("netballR package not found.", call. = FALSE)
   }
   desc <- packageDescription("netballR")
   api_log("INFO", sprintf("netballR version: %s", desc$Version))
@@ -144,23 +80,16 @@ get_all_international_competitions <- function() {
   sources <- c("netball_aus", "netball_nz", "england_netball", "nwc2015", "nwc2019", "nwc2023")
 
   api_log("INFO", sprintf("Fetching competitions from %d sources...", length(sources)))
-  comp_result <- wrap_netball_api_call(
+  all_comps <- wrap_netball_api_call(
     netballR::listAllCompetitions,
     sources = sources,
     deduplicate = TRUE,
-    on_error = "warn",
+    on_error = "stop",
     operation = "listAllCompetitions"
   )
 
-  if (!comp_result$success) {
-    api_log("ERROR", "Failed to fetch competitions; gracefully degrading")
-    return(data.frame())
-  }
-
-  all_comps <- comp_result$data
-  if (nrow(all_comps) == 0) {
-    api_log("WARN", "No competitions returned")
-    return(data.frame())
+  if (!is.data.frame(all_comps) || nrow(all_comps) == 0) {
+    stop("International competition discovery returned no competitions.", call. = FALSE)
   }
 
   api_log("INFO", sprintf("Got %d unique competitions across all sources", nrow(all_comps)))
@@ -179,8 +108,7 @@ get_all_international_competitions <- function() {
 
 # Safe number conversion
 safe_convert_number <- function(x) {
-  result <- suppressWarnings(as.numeric(as.character(x)))
-  ifelse(is.na(result), 0, result)
+  suppressWarnings(as.numeric(as.character(x)))
 }
 
 # Process match data for international competitions
@@ -188,25 +116,32 @@ process_match_data <- function(fixture_data) {
   api_log("INFO", "Processing match data...")
   
   # Validate input data
-  if (is.null(fixture_data) || nrow(fixture_data) == 0) {
-    api_log("WARN", "⚠️  No fixture data to process")
-    return(data.frame())
+  if (is.null(fixture_data) || !is.data.frame(fixture_data) || nrow(fixture_data) == 0) {
+    stop("International fixture data is empty or invalid.", call. = FALSE)
   }
   
   # Check required columns
   required_columns <- c("matchId", "utcStartTime", "round", "game", "homeSquadId", "awaySquadId", "homeSquadScore", "awaySquadScore", "matchStatus", "homeSquadName", "awaySquadName")
   missing_columns <- required_columns[!required_columns %in% names(fixture_data)]
   if (length(missing_columns) > 0) {
-    api_log("ERROR", sprintf("❌ Missing required columns: %s", paste(missing_columns, collapse = ", ")))
-    api_log("INFO", "Available columns:")
-    print(names(fixture_data))
-    return(data.frame())
+    stop(
+      "International fixture is missing required columns: ", paste(missing_columns, collapse = ", "), ".",
+      call. = FALSE
+    )
   }
   
+  non_scheduled <- !tolower(trimws(as.character(fixture_data$matchStatus))) %in%
+    c("scheduled", "pre-match", "prematch", "")
+  invalid_home_score <- is.na(suppressWarnings(as.numeric(as.character(fixture_data$homeSquadScore))))
+  invalid_away_score <- is.na(suppressWarnings(as.numeric(as.character(fixture_data$awaySquadScore))))
+  if (any(non_scheduled & (invalid_home_score | invalid_away_score))) {
+    stop("Completed international fixtures contain invalid scores.", call. = FALSE)
+  }
+
   matches_df <- fixture_data %>%
     mutate(
       match_id = as.integer(matchId),
-      season = as.integer(format(as.POSIXct(utcStartTime), "%Y")),
+      season = as.integer(format(as.POSIXct(utcStartTime, tz = "UTC"), "%Y")),
       round_number = as.integer(round),
       game_number = as.integer(game),
       home_squad_id = as.integer(homeSquadId),
@@ -223,7 +158,21 @@ process_match_data <- function(fixture_data) {
       home_squad_id, home_squad_name = homeSquadName, away_squad_id, away_squad_name = awaySquadName,
       home_score, away_score, local_start_time, utc_start_time
     )
-  
+
+  required_values <- c(
+    "match_id", "season", "round_number", "game_number", "match_status",
+    "home_squad_id", "away_squad_id", "home_squad_name", "away_squad_name",
+    "local_start_time", "utc_start_time"
+  )
+  invalid_values <- vapply(matches_df[required_values], function(values) any(is.na(values)), logical(1))
+  if (any(invalid_values)) {
+    stop(
+      "International fixture contains invalid required values: ",
+      paste(names(invalid_values)[invalid_values], collapse = ", "), ".",
+      call. = FALSE
+    )
+  }
+
   api_log("INFO", sprintf("Processed %d matches", nrow(matches_df)))
   return(matches_df)
 }
@@ -249,11 +198,6 @@ extract_teams <- function(matches_df) {
 
 # Create international tables
 create_international_tables <- function(conn) {
-  if (is.null(conn)) {
-    api_log("INFO", "Demonstration mode: Would create international tables")
-    return()
-  }
-  
   api_log("INFO", "Creating international tables...")
   
   # Create international_matches table
@@ -270,10 +214,11 @@ create_international_tables <- function(conn) {
       home_squad_name VARCHAR(100) NOT NULL,
       away_squad_id INTEGER NOT NULL,
       away_squad_name VARCHAR(100) NOT NULL,
-      home_score INTEGER NOT NULL,
-      away_score INTEGER NOT NULL,
+      home_score INTEGER,
+      away_score INTEGER,
       local_start_time TEXT NOT NULL,
       utc_start_time TEXT NOT NULL,
+      application_source TEXT,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
   ")
@@ -363,20 +308,19 @@ create_international_tables <- function(conn) {
   
   # Create indexes for better query performance
   dbExecute(conn, "CREATE INDEX IF NOT EXISTS idx_intl_matches_season ON international_matches(season)")
+  if (inherits(conn, "PqConnection")) {
+    dbExecute(conn, "ALTER TABLE international_matches ALTER COLUMN home_score DROP NOT NULL")
+    dbExecute(conn, "ALTER TABLE international_matches ALTER COLUMN away_score DROP NOT NULL")
+  }
 
-  # Migration: add competition_name column to existing tables
-  tryCatch({
-    dbExecute(conn, "ALTER TABLE international_matches ADD COLUMN IF NOT EXISTS competition_name TEXT")
-    api_log("INFO", "  ✅ competition_name column ensured on international_matches")
-  }, error = function(e) {
-    api_log("INFO", sprintf("  ℹ️ competition_name migration skipped: %s", conditionMessage(e)))
-  })
-  tryCatch({
-    dbExecute(conn, "ALTER TABLE international_matches ADD COLUMN IF NOT EXISTS application_source TEXT")
-    api_log("INFO", "  ✅ application_source column ensured on international_matches")
-  }, error = function(e) {
-    api_log("INFO", sprintf("  ℹ️ application_source migration skipped: %s", conditionMessage(e)))
-  })
+  # Portable schema migration for databases created before these source columns existed.
+  match_columns <- DBI::dbListFields(conn, "international_matches")
+  if (!"competition_name" %in% match_columns) {
+    DBI::dbExecute(conn, "ALTER TABLE international_matches ADD COLUMN competition_name TEXT")
+  }
+  if (!"application_source" %in% match_columns) {
+    DBI::dbExecute(conn, "ALTER TABLE international_matches ADD COLUMN application_source TEXT")
+  }
   dbExecute(conn, "CREATE INDEX IF NOT EXISTS idx_intl_player_stats_player ON international_player_match_stats(player_id)")
   dbExecute(conn, "CREATE INDEX IF NOT EXISTS idx_intl_player_stats_match ON international_player_match_stats(match_id)")
   dbExecute(conn, "CREATE INDEX IF NOT EXISTS idx_intl_player_stats_stat ON international_player_match_stats(stat)")
@@ -388,254 +332,71 @@ create_international_tables <- function(conn) {
   dbExecute(conn, "CREATE INDEX IF NOT EXISTS idx_intl_pms_stat_season_player ON international_player_match_stats(stat, season, player_id)")
   dbExecute(conn, "CREATE INDEX IF NOT EXISTS idx_intl_pms_player_stat_value ON international_player_match_stats(player_id, stat, match_value DESC)")
   dbExecute(conn, "CREATE INDEX IF NOT EXISTS idx_intl_matches_comp_season ON international_matches(competition_name, season)")
-  tryCatch({
-    dbExecute(conn, "CREATE INDEX IF NOT EXISTS idx_intl_matches_complete_start ON international_matches(utc_start_time DESC) WHERE match_status = 'complete'")
-  }, error = function(e) {
-    api_log("WARN", sprintf("Could not create partial match index: %s", conditionMessage(e)))
-  })
-  
-  # pg_trgm GIN index for search_name matching Super Netball behavior, wrapped in tryCatch for SQLite compatibility
-  tryCatch({
+  dbExecute(conn, "CREATE INDEX IF NOT EXISTS idx_intl_matches_complete_start ON international_matches(utc_start_time DESC) WHERE match_status = 'complete'")
+
+  if (inherits(conn, "PqConnection")) {
     dbExecute(conn, "CREATE INDEX IF NOT EXISTS idx_intl_players_search_trgm ON international_players USING gin(search_name gin_trgm_ops)")
-  }, error = function(e) {
-    api_log("WARN", sprintf("Could not create trigram index (expected if running on SQLite): %s", conditionMessage(e)))
-  })
+  }
   
   api_log("INFO", "International tables created successfully")
 }
 
 # Insert matches data
 insert_matches <- function(conn, matches_df) {
-  if (is.null(conn) || nrow(matches_df) == 0) {
-    return()
-  }
-  
+  if (nrow(matches_df) == 0) return(invisible(NULL))
   api_log("INFO", sprintf("Inserting %d matches...", nrow(matches_df)))
-  
-  match_ids <- matches_df$match_id
-  if (length(match_ids) > 0) {
-    param_placeholders <- paste(paste0("$", seq_along(match_ids)), collapse = ",")
-    delete_sql <- paste("DELETE FROM international_matches WHERE match_id IN (", param_placeholders, ")")
-    tryCatch({
-      dbExecute(conn, delete_sql, as.list(match_ids))
-      api_log("INFO", sprintf("Deleted %d existing matches", length(match_ids)))
-    }, error = function(e) {
-      api_log("WARN", sprintf("Warning: Failed to delete existing matches: %s", conditionMessage(e)))
-    })
-  }
-
-  output <- as.data.frame(matches_df, stringsAsFactors = FALSE)
-  if (!"competition_name" %in% names(output)) {
-    output$competition_name <- NA_character_
-  }
-  if (!"application_source" %in% names(output)) {
-    output$application_source <- NA_character_
-  }
-
-  cols <- c(
-    "match_id", "season", "round_number", "game_number", "match_type", "competition_name",
-    "match_status", "home_squad_id", "home_squad_name", "away_squad_id", "away_squad_name",
-    "home_score", "away_score", "local_start_time", "utc_start_time", "application_source"
-  )
-  output <- output[, cols, drop = FALSE]
-
-  tryCatch({
-    DBI::dbWriteTable(conn, DBI::Id(table = "international_matches"), output, append = TRUE, row.names = FALSE)
-    api_log("INFO", sprintf("Successfully inserted %d matches", nrow(output)))
-  }, error = function(e) {
-    api_log("ERROR", sprintf("Failed to bulk insert matches: %s", conditionMessage(e)))
-  })
+  DBI::dbWriteTable(conn, "international_matches", matches_df, append = TRUE, row.names = FALSE)
+  invisible(TRUE)
 }
 
 # Insert teams data
 insert_teams <- function(conn, teams_df) {
-  if (is.null(conn) || nrow(teams_df) == 0) {
-    return()
-  }
-  
+  if (nrow(teams_df) == 0) return(invisible(NULL))
   api_log("INFO", sprintf("Inserting %d teams...", nrow(teams_df)))
-
-  output <- unique(as.data.frame(
-    teams_df[, c("squad_id", "squad_name"), drop = FALSE],
-    stringsAsFactors = FALSE
-  ))
-
-  tryCatch({
-    DBI::dbWriteTable(conn, DBI::Id(table = "temp_intl_teams"), output, temporary = TRUE, overwrite = TRUE, row.names = FALSE)
-    dbExecute(conn, "
-      INSERT INTO international_teams (squad_id, squad_name)
-      SELECT squad_id, squad_name FROM temp_intl_teams
-      ON CONFLICT (squad_id) DO UPDATE SET squad_name = EXCLUDED.squad_name
-    ")
-    api_log("INFO", sprintf("Successfully upserted %d teams", nrow(output)))
-  }, error = function(e) {
-    api_log("ERROR", sprintf("Failed to bulk upsert teams: %s", conditionMessage(e)))
-  })
+  output <- unique(teams_df[, c("squad_id", "squad_name"), drop = FALSE])
+  DBI::dbWriteTable(conn, "international_teams", output, append = TRUE, row.names = FALSE)
+  invisible(TRUE)
 }
 
-# Insert players data (placeholder - would need actual player data)
+# Insert players data
 insert_players <- function(conn, players_df) {
-  if (is.null(conn) || nrow(players_df) == 0) {
-    return()
-  }
-  
+  if (nrow(players_df) == 0) return(invisible(NULL))
   api_log("INFO", sprintf("Inserting %d players...", nrow(players_df)))
-
   output <- as.data.frame(players_df, stringsAsFactors = FALSE)
   output$search_name <- vapply(output$canonical_name, normalize_player_search_name, character(1))
-  cols <- c(
+  output <- output[, c(
     "player_id", "firstname", "surname", "short_display_name",
     "player_name", "canonical_name", "search_name"
-  )
-  output <- output[, cols, drop = FALSE]
-
-  tryCatch({
-    DBI::dbWriteTable(conn, DBI::Id(table = "temp_intl_players"), output, temporary = TRUE, overwrite = TRUE, row.names = FALSE)
-    dbExecute(conn, "
-      INSERT INTO international_players (
-        player_id, firstname, surname, short_display_name, player_name, canonical_name, search_name
-      )
-      SELECT player_id, firstname, surname, short_display_name, player_name, canonical_name, search_name
-      FROM temp_intl_players
-      ON CONFLICT (player_id) DO UPDATE SET
-        firstname = EXCLUDED.firstname,
-        surname = EXCLUDED.surname,
-        short_display_name = EXCLUDED.short_display_name,
-        player_name = EXCLUDED.player_name,
-        canonical_name = EXCLUDED.canonical_name,
-        search_name = EXCLUDED.search_name
-    ")
-    api_log("INFO", sprintf("Successfully upserted %d players", nrow(output)))
-  }, error = function(e) {
-    api_log("ERROR", sprintf("Failed to bulk upsert players: %s", conditionMessage(e)))
-  })
+  ), drop = FALSE]
+  DBI::dbWriteTable(conn, "international_players", output, append = TRUE, row.names = FALSE)
+  invisible(TRUE)
 }
 
 # Insert player stats data using bulk insert for performance
 insert_player_stats <- function(conn, stats_df) {
-  if (is.null(conn) || nrow(stats_df) == 0) {
-    return()
-  }
-
+  if (nrow(stats_df) == 0) return(invisible(NULL))
   api_log("INFO", sprintf("Inserting %d player stats rows...", nrow(stats_df)))
-
-  match_ids <- unique(stats_df$match_id)
-  if (length(match_ids) > 0) {
-    param_placeholders <- paste(paste0("$", seq_along(match_ids)), collapse = ",")
-    delete_sql <- paste("DELETE FROM international_player_match_stats WHERE match_id IN (", param_placeholders, ")")
-    tryCatch(
-      dbExecute(conn, delete_sql, as.list(match_ids)),
-      error = function(e) api_log("WARN", sprintf("⚠️  Warning: Failed to delete existing stats: %s", conditionMessage(e)))
-    )
-  }
-
-  tryCatch({
-    DBI::dbWriteTable(conn, "international_player_match_stats", stats_df, append = TRUE, row.names = FALSE)
-    api_log("INFO", sprintf("✅ Inserted %d player stat rows", nrow(stats_df)))
-  }, error = function(e) {
-    api_log("WARN", sprintf("⚠️ Bulk insert failed, falling back to row-by-row: %s", substr(conditionMessage(e), 1, 100)))
-    success_count <- 0L
-    for (i in seq_len(nrow(stats_df))) {
-      row <- stats_df[i, ]
-      tryCatch({
-        dbExecute(conn, "
-          INSERT INTO international_player_match_stats (
-            player_id, match_id, squad_id, season, squad_name, stat, match_value
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-        ", list(row$player_id, row$match_id, row$squad_id, row$season, row$squad_name, row$stat, row$match_value))
-        success_count <- success_count + 1L
-      }, error = function(e2) {
-        api_log("INFO", sprintf("  ❌ Row %d: %s", i, substr(conditionMessage(e2), 1, 60)))
-      })
-    }
-    api_log("INFO", sprintf("✅ Row-by-row: inserted %d/%d", success_count, nrow(stats_df)))
-  })
+  DBI::dbWriteTable(conn, "international_player_match_stats", stats_df, append = TRUE, row.names = FALSE)
+  invisible(TRUE)
 }
 
 # Insert player participation data using bulk insert for performance
 insert_player_participation <- function(conn, participation_df) {
-  if (is.null(conn) || nrow(participation_df) == 0) {
-    return()
-  }
-
+  if (nrow(participation_df) == 0) return(invisible(NULL))
   api_log("INFO", sprintf("Inserting %d participation rows...", nrow(participation_df)))
-
-  match_ids <- unique(participation_df$match_id)
-  if (length(match_ids) > 0) {
-    param_placeholders <- paste(paste0("$", seq_along(match_ids)), collapse = ",")
-    delete_sql <- paste("DELETE FROM international_player_match_participation WHERE match_id IN (", param_placeholders, ")")
-    tryCatch(
-      dbExecute(conn, delete_sql, as.list(match_ids)),
-      error = function(e) api_log("WARN", sprintf("⚠️  Warning: Failed to delete existing participation: %s", conditionMessage(e)))
-    )
-  }
-
-  tryCatch({
-    DBI::dbWriteTable(conn, "international_player_match_participation", participation_df, append = TRUE, row.names = FALSE)
-    api_log("INFO", sprintf("✅ Inserted %d participation rows", nrow(participation_df)))
-  }, error = function(e) {
-    api_log("WARN", sprintf("⚠️ Bulk insert failed, falling back to row-by-row: %s", substr(conditionMessage(e), 1, 100)))
-    success_count <- 0L
-    for (i in seq_len(nrow(participation_df))) {
-      row <- participation_df[i, ]
-      tryCatch({
-        dbExecute(conn, "
-          INSERT INTO international_player_match_participation (
-            player_id, match_id, squad_id, season, starting_position_code, current_position_code,
-            quarters_played, minutes_played
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        ", list(
-          row$player_id, row$match_id, row$squad_id, row$season, row$starting_position_code,
-          row$current_position_code, row$quarters_played, row$minutes_played
-        ))
-        success_count <- success_count + 1L
-      }, error = function(e2) {
-        api_log("INFO", sprintf("  ❌ Row %d: %s", i, substr(conditionMessage(e2), 1, 60)))
-      })
-    }
-    api_log("INFO", sprintf("✅ Row-by-row: inserted %d/%d", success_count, nrow(participation_df)))
-  })
+  DBI::dbWriteTable(
+    conn, "international_player_match_participation", participation_df,
+    append = TRUE, row.names = FALSE
+  )
+  invisible(TRUE)
 }
 
 # Insert team stats data using bulk insert for performance
 insert_team_stats <- function(conn, team_stats_df) {
-  if (is.null(conn) || nrow(team_stats_df) == 0) {
-    return()
-  }
-
+  if (nrow(team_stats_df) == 0) return(invisible(NULL))
   api_log("INFO", sprintf("Inserting %d team stats rows...", nrow(team_stats_df)))
-
-  match_ids <- unique(team_stats_df$match_id)
-  if (length(match_ids) > 0) {
-    param_placeholders <- paste(paste0("$", seq_along(match_ids)), collapse = ",")
-    delete_sql <- paste("DELETE FROM international_team_match_stats WHERE match_id IN (", param_placeholders, ")")
-    tryCatch(
-      dbExecute(conn, delete_sql, as.list(match_ids)),
-      error = function(e) api_log("WARN", sprintf("⚠️  Warning: Failed to delete existing team stats: %s", conditionMessage(e)))
-    )
-  }
-
-  tryCatch({
-    DBI::dbWriteTable(conn, "international_team_match_stats", team_stats_df, append = TRUE, row.names = FALSE)
-    api_log("INFO", sprintf("✅ Inserted %d team stats rows", nrow(team_stats_df)))
-  }, error = function(e) {
-    api_log("WARN", sprintf("⚠️ Bulk insert failed, falling back to row-by-row: %s", substr(conditionMessage(e), 1, 100)))
-    success_count <- 0L
-    for (i in seq_len(nrow(team_stats_df))) {
-      row <- team_stats_df[i, ]
-      tryCatch({
-        dbExecute(conn, "
-          INSERT INTO international_team_match_stats (
-            squad_id, match_id, season, squad_name, stat, match_value
-          ) VALUES ($1, $2, $3, $4, $5, $6)
-        ", list(row$squad_id, row$match_id, row$season, row$squad_name, row$stat, row$match_value))
-        success_count <- success_count + 1L
-      }, error = function(e2) {
-        api_log("INFO", sprintf("  ❌ Row %d: %s", i, substr(conditionMessage(e2), 1, 60)))
-      })
-    }
-    api_log("INFO", sprintf("✅ Row-by-row: inserted %d/%d", success_count, nrow(team_stats_df)))
-  })
+  DBI::dbWriteTable(conn, "international_team_match_stats", team_stats_df, append = TRUE, row.names = FALSE)
+  invisible(TRUE)
 }
 
 # Safe optional column extraction helper
@@ -674,8 +435,7 @@ extract_player_info_from_payload <- function(payload) {
 
     missing <- setdiff(c("player_id", "firstname", "surname"), names(raw))
     if (length(missing) > 0) {
-      api_log("INFO", sprintf("    ⚠️ Missing player info columns: %s", paste(missing, collapse = ", ")))
-      return(data.frame())
+      stop("Missing player info columns: ", paste(missing, collapse = ", "), call. = FALSE)
     }
 
     raw %>%
@@ -690,8 +450,7 @@ extract_player_info_from_payload <- function(payload) {
       dplyr::distinct(player_id, .keep_all = TRUE) %>%
       dplyr::filter(!is.na(player_id))
   }, error = function(e) {
-    api_log("INFO", sprintf("    ⚠️ extract_player_info_from_payload failed: %s", substr(conditionMessage(e), 1, 80)))
-    data.frame()
+    stop("Failed to extract international player info: ", conditionMessage(e), call. = FALSE)
   })
 }
 
@@ -703,8 +462,7 @@ extract_player_stats_from_payload <- function(payload, match_id_val, season_val)
   raw <- tryCatch(
     netballR::tidyPlayers(payload),
     error = function(e) {
-      api_log("INFO", sprintf("    ⚠️ tidyPlayers failed: %s", substr(conditionMessage(e), 1, 100)))
-      NULL
+      stop("netballR::tidyPlayers failed: ", conditionMessage(e), call. = FALSE)
     }
   )
   if (is.null(raw) || nrow(raw) == 0) return(data.frame())
@@ -722,14 +480,12 @@ extract_player_stats_from_payload <- function(payload, match_id_val, season_val)
 
   val_col <- intersect(c("value", "periodValue", "statValue", "stat_value"), names(raw))[1]
   if (is.na(val_col)) {
-    api_log("INFO", "    ❌ Cannot identify value column in tidyPlayers output")
-    return(data.frame())
+    stop("Cannot identify value column in tidyPlayers output.", call. = FALSE)
   }
 
   missing <- setdiff(c("player_id", "squad_id", "squad_name", "stat"), names(raw))
   if (length(missing) > 0) {
-    api_log("INFO", sprintf("    ❌ Missing required columns: %s", paste(missing, collapse = ", ")))
-    return(data.frame())
+    stop("Missing player stats columns: ", paste(missing, collapse = ", "), ".", call. = FALSE)
   }
 
   raw$value_num <- suppressWarnings(as.numeric(as.character(raw[[val_col]])))
@@ -776,8 +532,7 @@ extract_player_participation_from_payload <- function(payload, match_id_val, sea
 
     missing <- setdiff(c("player_id", "squad_id"), names(raw))
     if (length(missing) > 0) {
-      api_log("WARN", sprintf("Missing participation columns: %s", paste(missing, collapse = ", ")))
-      return(data.frame())
+      stop("Missing participation columns: ", paste(missing, collapse = ", "), call. = FALSE)
     }
 
     result <- raw %>%
@@ -797,8 +552,7 @@ extract_player_participation_from_payload <- function(payload, match_id_val, sea
     api_log("INFO", sprintf("Extracted %d participation rows for %d players", nrow(result), length(unique(result$player_id))))
     result
   }, error = function(e) {
-    api_log("WARN", sprintf("extract_player_participation_from_payload failed: %s", substr(conditionMessage(e), 1, 80)))
-    data.frame()
+    stop("Failed to extract international participation: ", conditionMessage(e), call. = FALSE)
   })
 }
 
@@ -823,8 +577,7 @@ extract_team_stats_from_payload <- function(payload, match_id_val, season_val) {
     raw <- rename_col(raw, "currentPositionCode", "current_position_code")
 
     if (!"squad_id" %in% names(raw)) {
-      api_log("INFO", "    ⚠️ Missing team stats column: squad_id")
-      return(data.frame())
+      stop("Missing team stats column: squad_id", call. = FALSE)
     }
 
     team_lookup <- data.frame(squad_id = integer(), squad_name = character(), stringsAsFactors = FALSE)
@@ -853,8 +606,7 @@ extract_team_stats_from_payload <- function(payload, match_id_val, season_val) {
     }, logical(1))]
 
     if (length(stat_cols) == 0) {
-      api_log("INFO", "    ⚠️ No team stats columns found in playerStats payload")
-      return(data.frame())
+      stop("No team stats columns found in playerStats payload.", call. = FALSE)
     }
 
     long_stats <- purrr::map_dfr(stat_cols, function(stat_col) {
@@ -881,225 +633,202 @@ extract_team_stats_from_payload <- function(payload, match_id_val, season_val) {
     api_log("INFO", sprintf("    ✅ %d team stat rows for %d squads", nrow(result), length(unique(result$squad_id))))
     result
   }, error = function(e) {
-    api_log("INFO", sprintf("    ⚠️ extract_team_stats_from_payload failed: %s", substr(conditionMessage(e), 1, 80)))
-    data.frame()
+    stop("Failed to extract international team stats: ", conditionMessage(e), call. = FALSE)
   })
 }
 
 # Main execution
-main <- function() {
-  api_log("INFO", "=== Starting International Database Build Process ===")
-  
-  # Show environment for debugging
-  api_log("INFO", sprintf("Database host: %s", Sys.getenv("NETBALL_STATS_DB_HOST", "<not set>")))
-  api_log("INFO", sprintf("Database name: %s", Sys.getenv("NETBALL_STATS_DB_NAME", "<not set>")))
-  api_log("INFO", sprintf("Database user: %s", Sys.getenv("NETBALL_STATS_DB_USER", "<not set>")))
-  api_log("INFO", sprintf("API user: %s", Sys.getenv("NETBALL_STATS_API_DB_USERNAME", "<not set>")))
-  api_log("INFO", sprintf("Sample mode: %s", ifelse(sample_mode, "YES", "NO")))
-  
-  api_log("INFO", "Connecting to database...")
-  
-  # Try to connect to database
-  conn <- tryCatch({
-    connect_db()
-  }, error = function(e) {
-    api_log("INFO", sprintf("Could not connect to database: %s", conditionMessage(e)))
-    api_log("INFO", "Proceeding in demonstration mode.")
-    NULL
-  })
-  
-  # Log connection status
-  if (is.null(conn)) {
-    api_log("WARN", "⚠️  Database connection: NONE (running in demo mode)")
-    api_log("INFO", "🛑 DEMO MODE: No real database operations will occur")
-  } else {
-    api_log("INFO", "✅ Database connection: ESTABLISHED")
-    api_log("INFO", "🟢 REAL MODE: Will attempt real database operations")
-  }
-  
-  # Discover competitions
-  diamonds_comps <- get_all_international_competitions()
-  
-  if (nrow(diamonds_comps) == 0) {
-    api_log("ERROR", "❌ FATAL: No competitions to process. Script ending early.")
-    return(invisible(0))
-  }
-  
-  api_log("INFO", sprintf("Found %d international competitions to process", nrow(diamonds_comps)))
-  api_log("INFO", "🔍 Competition list:")
-  print(diamonds_comps[, c("comp_id", "competition_name", "season")])
-  
-  # Save to config file if it doesn't exist or is empty
-  if (!file.exists(config_path) || file.size(config_path) == 0) {
-    api_log("INFO", sprintf("Creating config file: %s", config_path))
-    # Extract competition IDs and save
-    config_data <- diamonds_comps %>%
-      select(competition_id = comp_id) %>%
-      mutate(
-        season = as.integer(format(Sys.Date(), "%Y")),
-        phase = "regular"
-      ) %>%
-      select(season, phase, competition_id)
-    
-    write.csv(config_data, config_path, row.names = FALSE)
-    api_log("INFO", sprintf("Config file created with %d competitions", nrow(config_data)))
-  }
-  
-  # Create international tables
-  create_international_tables(conn)
-
-  # Process competitions most-recent-first (higher comp_id = newer competition)
-  diamonds_comps <- diamonds_comps[order(diamonds_comps$comp_id, decreasing = TRUE), ]
-  total_comps <- nrow(diamonds_comps)
-
-  processed_count           <- 0L
-  total_matches             <- 0L
-  total_players             <- 0L
-  total_stats_rows          <- 0L
-  total_participation_rows  <- 0L
-  total_team_stats_rows     <- 0L
-
-  for (i in seq_len(total_comps)) {
-    comp_row  <- diamonds_comps[i, , drop = FALSE]
-    comp_id   <- comp_row$competition_id[[1]]
-    comp_name <- comp_row$competition_name[[1]]
-    api_log("INFO", sprintf("\n=== Competition %d/%d: %s (ID: %s) ===", i, total_comps, comp_name, comp_id))
-
-    fixture <- tryCatch({
-      api_log("INFO", "  Downloading fixture...")
-      result <- netballR::downloadFixture(comp_id)
-      api_log("INFO", sprintf("  ✅ %d matches in fixture", nrow(result)))
-      result
-    }, error = function(e) {
-      api_log("INFO", sprintf("  ❌ Fixture download failed: %s", conditionMessage(e)))
-      NULL
-    })
-
-    if (is.null(fixture) || nrow(fixture) == 0) {
-      api_log("INFO", "  ⏭️  No fixture data, skipping competition")
-      next
-    }
-
-    # Insert match results and team records
-    matches_df <- process_match_data(fixture)
-    if (nrow(matches_df) > 0 && !is.null(conn)) {
-      matches_df$competition_name <- comp_name
-      matches_df$application_source <- if ("application_source" %in% names(comp_row)) comp_row$application_source else NA_character_
-      insert_matches(conn, matches_df)
-      insert_teams(conn, extract_teams(matches_df))
-      total_matches <- total_matches + nrow(matches_df)
-    }
-
-    # Download per-match stats for every completed match
-    all_player_stats         <- list()
-    all_player_participation <- list()
-    all_team_stats           <- list()
-    all_player_info          <- list()
-
-    for (j in seq_len(nrow(fixture))) {
-      match_row  <- fixture[j, ]
-      match_id_v <- as.integer(match_row$matchId)
-      round_v    <- as.integer(match_row$round)
-      game_v     <- as.integer(match_row$game)
-      status_v   <- tolower(trimws(as.character(match_row$matchStatus)))
-      season_v   <- suppressWarnings(as.integer(format(as.POSIXct(match_row$utcStartTime, tz = "UTC"), "%Y")))
-      if (is.na(season_v)) season_v <- as.integer(format(Sys.Date(), "%Y"))
-
-      # Only fetch stats for completed matches
-      if (status_v %in% c("scheduled", "pre-match", "prematch", "")) {
-        api_log("INFO", sprintf("  [%d/%d] Match %d: scheduled — skipping stats", j, nrow(fixture), match_id_v))
-        next
-      }
-
-      api_log("INFO", sprintf("  [%d/%d] Match %d r%d g%d (%d) — fetching stats...",
-        j, nrow(fixture), match_id_v, round_v, game_v, season_v))
-
-      payload <- tryCatch(
-        netballR::downloadMatch(as.character(comp_id), round_v, game_v),
-        error = function(e) {
-          api_log("INFO", sprintf("    ⚠️ downloadMatch failed: %s", substr(conditionMessage(e), 1, 80)))
-          NULL
-        }
-      )
-
-      if (is.null(payload)) next
-
-      stats_df <- extract_player_stats_from_payload(payload, match_id_v, season_v)
-      if (nrow(stats_df) > 0) all_player_stats[[length(all_player_stats) + 1]] <- stats_df
-
-      participation_df <- extract_player_participation_from_payload(payload, match_id_v, season_v)
-      if (nrow(participation_df) > 0) all_player_participation[[length(all_player_participation) + 1]] <- participation_df
-
-      team_stats_df <- extract_team_stats_from_payload(payload, match_id_v, season_v)
-      if (nrow(team_stats_df) > 0) all_team_stats[[length(all_team_stats) + 1]] <- team_stats_df
-
-      player_df <- extract_player_info_from_payload(payload)
-      if (nrow(player_df) > 0) all_player_info[[length(all_player_info) + 1]] <- player_df
-    }
-
-    # Bulk-insert players and stats for this competition
-    if (!is.null(conn)) {
-      if (length(all_player_info) > 0) {
-        combined_players <- dplyr::bind_rows(all_player_info) %>%
-          dplyr::distinct(player_id, .keep_all = TRUE)
-        insert_players(conn, combined_players)
-        total_players <- total_players + nrow(combined_players)
-      }
-
-      if (length(all_player_stats) > 0) {
-        combined_stats <- dplyr::bind_rows(all_player_stats)
-        insert_player_stats(conn, combined_stats)
-        total_stats_rows <- total_stats_rows + nrow(combined_stats)
-      }
-
-      if (length(all_player_participation) > 0) {
-        combined_participation <- dplyr::bind_rows(all_player_participation)
-        insert_player_participation(conn, combined_participation)
-        total_participation_rows <- total_participation_rows + nrow(combined_participation)
-      }
-
-      if (length(all_team_stats) > 0) {
-        combined_team_stats <- dplyr::bind_rows(all_team_stats)
-        insert_team_stats(conn, combined_team_stats)
-        total_team_stats_rows <- total_team_stats_rows + nrow(combined_team_stats)
-      }
-    }
-
-    processed_count <- processed_count + 1L
-  }
-
-  api_log("INFO", sprintf("\n=== Processing Summary ==="))
-  api_log("INFO", sprintf("Competitions found:     %d", total_comps))
-  api_log("INFO", sprintf("Competitions processed: %d", processed_count))
-  api_log("INFO", sprintf("Matches inserted:       %d", total_matches))
-  api_log("INFO", sprintf("Players upserted:       %d", total_players))
-  api_log("INFO", sprintf("Player stat rows:       %d", total_stats_rows))
-  api_log("INFO", sprintf("Participation rows:     %d", total_participation_rows))
-  api_log("INFO", sprintf("Team stat rows:         %d", total_team_stats_rows))
-
-  if (!is.null(conn)) {
-    for (tbl in c(
-      "international_matches", "international_teams", "international_players",
-      "international_player_match_stats", "international_player_match_participation",
-      "international_team_match_stats", "international_player_reference"
-    )) {
-      tryCatch(
-        dbExecute(conn, paste0("ANALYZE ", DBI::dbQuoteIdentifier(conn, tbl))),
-        error = function(e) {
-          api_log("WARN", sprintf("ANALYZE skipped for %s: %s", tbl, conditionMessage(e)))
-        }
-      )
-    }
-  }
-  
-  # Close database connection
-  if (!is.null(conn)) {
-    dbDisconnect(conn)
-    api_log("INFO", "Database connection closed.")
-  }
-
-  api_log("INFO", "\n=== International Database Build Complete ===")
+bind_international_rows <- function(rows) {
+  if (!length(rows)) return(data.frame())
+  dplyr::bind_rows(rows)
 }
 
-# Run main function
-main()
+assert_unique_international_rows <- function(rows, keys, label) {
+  if (!nrow(rows)) return(invisible(rows))
+  if (anyDuplicated(rows[, keys, drop = FALSE])) {
+    stop(label, " contains duplicate primary-key rows.", call. = FALSE)
+  }
+  invisible(rows)
+}
+
+collect_international_refresh <- function() {
+  cache_dir <- trimws(Sys.getenv("NETBALL_STATS_INTERNATIONAL_CACHE_DIR", ""))
+  force_refresh <- identical(tolower(Sys.getenv("NETBALL_STATS_REFRESH_FORCE", "false")), "true")
+  competitions <- get_all_international_competitions()
+  competitions <- competitions[order(competitions$comp_id, decreasing = TRUE), , drop = FALSE]
+
+  all_matches <- list()
+  all_teams <- list()
+  all_players <- list()
+  all_player_stats <- list()
+  all_participation <- list()
+  all_team_stats <- list()
+
+  for (i in seq_len(nrow(competitions))) {
+    competition <- competitions[i, , drop = FALSE]
+    competition_id <- as.integer(competition$competition_id[[1]])
+    competition_name <- as.character(competition$competition_name[[1]])
+    if (is.na(competition_id) || is.na(competition_name) || !nzchar(trimws(competition_name))) {
+      stop("International competition discovery returned an invalid competition row.", call. = FALSE)
+    }
+    api_log("INFO", sprintf(
+      "Competition %d/%d: %s (ID: %s)",
+      i, nrow(competitions), competition_name, competition_id
+    ))
+
+    competition_season <- suppressWarnings(as.integer(competition$season[[1]]))
+    fixture_cache <- international_cache_file(cache_dir, "fixture", competition_season, competition_id)
+    fixture <- if (nzchar(fixture_cache) && file.exists(fixture_cache) && !force_refresh) {
+      readRDS(fixture_cache)
+    } else {
+      value <- wrap_netball_api_call(
+        netballR::downloadFixture,
+        competition_id,
+        operation = sprintf("downloadFixture(%s)", competition_id)
+      )
+      if (nzchar(fixture_cache)) atomic_save_rds(value, fixture_cache, compress = "xz")
+      value
+    }
+    matches <- process_match_data(fixture)
+    matches$competition_name <- competition_name
+    matches$application_source <- if ("application_source" %in% names(competition)) {
+      as.character(competition$application_source[[1]])
+    } else {
+      NA_character_
+    }
+    all_matches[[length(all_matches) + 1L]] <- matches
+    all_teams[[length(all_teams) + 1L]] <- extract_teams(matches)
+
+    for (j in seq_len(nrow(fixture))) {
+      fixture_match <- fixture[j, , drop = FALSE]
+      status <- tolower(trimws(as.character(fixture_match$matchStatus[[1]])))
+      if (status %in% c("scheduled", "pre-match", "prematch", "")) next
+
+      match_id <- as.integer(fixture_match$matchId[[1]])
+      round_number <- as.integer(fixture_match$round[[1]])
+      game_number <- as.integer(fixture_match$game[[1]])
+      season <- suppressWarnings(as.integer(format(
+        as.POSIXct(fixture_match$utcStartTime[[1]], tz = "UTC"),
+        "%Y"
+      )))
+      if (is.na(match_id) || is.na(round_number) || is.na(game_number) || is.na(season)) {
+        stop("Invalid fixture identifiers for competition ", competition_id, ".", call. = FALSE)
+      }
+
+      payload_cache <- international_cache_file(cache_dir, "match", competition_season, competition_id, match_id)
+      payload <- if (nzchar(payload_cache) && file.exists(payload_cache) && !force_refresh) {
+        readRDS(payload_cache)
+      } else {
+        value <- wrap_netball_api_call(
+          netballR::downloadMatch,
+          as.character(competition_id), round_number, game_number,
+          operation = sprintf(
+            "downloadMatch(%s, round %s, game %s)",
+            competition_id, round_number, game_number
+          )
+        )
+        if (nzchar(payload_cache)) atomic_save_rds(value, payload_cache, compress = "xz")
+        value
+      }
+      if (is.null(payload) || !is.list(payload)) {
+        stop("downloadMatch returned an invalid payload for match ", match_id, ".", call. = FALSE)
+      }
+
+      player_stats <- extract_player_stats_from_payload(payload, match_id, season)
+      participation <- extract_player_participation_from_payload(payload, match_id, season)
+      team_stats <- extract_team_stats_from_payload(payload, match_id, season)
+      players <- extract_player_info_from_payload(payload)
+
+      if (nrow(player_stats)) all_player_stats[[length(all_player_stats) + 1L]] <- player_stats
+      if (nrow(participation)) all_participation[[length(all_participation) + 1L]] <- participation
+      if (nrow(team_stats)) all_team_stats[[length(all_team_stats) + 1L]] <- team_stats
+      if (nrow(players)) all_players[[length(all_players) + 1L]] <- players
+    }
+  }
+
+  matches <- bind_international_rows(all_matches)
+  teams <- bind_international_rows(all_teams)
+  players <- bind_international_rows(all_players)
+  player_stats <- bind_international_rows(all_player_stats)
+  participation <- bind_international_rows(all_participation)
+  team_stats <- bind_international_rows(all_team_stats)
+
+  if (nrow(teams)) teams <- dplyr::distinct(teams, squad_id, .keep_all = TRUE)
+  if (nrow(players)) players <- dplyr::distinct(players, player_id, .keep_all = TRUE)
+  assert_unique_international_rows(matches, "match_id", "international_matches")
+  assert_unique_international_rows(
+    player_stats, c("player_id", "match_id", "stat"), "international_player_match_stats"
+  )
+  assert_unique_international_rows(
+    participation, c("player_id", "match_id"), "international_player_match_participation"
+  )
+  assert_unique_international_rows(
+    team_stats, c("squad_id", "match_id", "stat"), "international_team_match_stats"
+  )
+
+  if (!nrow(matches)) {
+    stop("International source collection produced no matches.", call. = FALSE)
+  }
+
+  list(
+    international_matches = matches,
+    international_teams = teams,
+    international_players = players,
+    international_player_match_stats = player_stats,
+    international_player_match_participation = participation,
+    international_team_match_stats = team_stats
+  )
+}
+
+write_international_refresh <- function(conn, tables) {
+  insert_matches(conn, tables$international_matches)
+  insert_teams(conn, tables$international_teams)
+  insert_players(conn, tables$international_players)
+  insert_player_stats(conn, tables$international_player_match_stats)
+  insert_player_participation(conn, tables$international_player_match_participation)
+  insert_team_stats(conn, tables$international_team_match_stats)
+
+  for (table_name in international_refresh_table_names()) {
+    DBI::dbExecute(
+      conn,
+      paste0("ANALYZE ", DBI::dbQuoteIdentifier(conn, table_name))
+    )
+  }
+}
+
+main <- function() {
+  require_international_refresh_packages()
+  cache_dir <- trimws(Sys.getenv("NETBALL_STATS_INTERNATIONAL_CACHE_DIR", ""))
+  prepare_international_cache(
+    cache_dir,
+    force = identical(tolower(Sys.getenv("NETBALL_STATS_REFRESH_FORCE", "false")), "true")
+  )
+
+  api_log("INFO", "=== Starting International Database Build Process ===")
+  api_log("INFO", sprintf("Timestamp: %s", Sys.time()))
+  api_log("INFO", sprintf("Database target: %s", database_target_description()))
+
+  conn <- connect_international_database()
+  on.exit(DBI::dbDisconnect(conn), add = TRUE)
+
+  tables <- collect_international_refresh()
+  publish_international_refresh(
+    conn,
+    tables,
+    create_schema = create_international_tables,
+    write_tables = write_international_refresh
+  )
+
+  api_log("INFO", sprintf("Published %d international matches", nrow(tables$international_matches)))
+  api_log("INFO", sprintf("Published %d international players", nrow(tables$international_players)))
+  api_log("INFO", sprintf("Published %d player-stat rows", nrow(tables$international_player_match_stats)))
+  api_log("INFO", sprintf("Published %d participation rows", nrow(tables$international_player_match_participation)))
+  api_log("INFO", sprintf("Published %d team-stat rows", nrow(tables$international_team_match_stats)))
+  complete_international_cache(cache_dir)
+  api_log("INFO", "=== International Database Build Complete ===")
+  invisible(tables)
+}
+
+if (sys.nframe() == 0L) {
+  main()
+}
