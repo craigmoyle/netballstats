@@ -6622,14 +6622,17 @@ caption.table-caption {
   border-top: 1px solid color-mix(in srgb, var(--accent-cool) 28%, var(--border));
 }
 
+.hero-panel--masthead .hero-copy,
 .hero-panel--masthead .hero-copy--home {
-  max-width: none;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .hero-panel--masthead .hero-copy--home h1 {
   max-width: 14ch;
   font-size: clamp(3.35rem, 7vw, 6.8rem);
   line-height: 0.9;
+  overflow-wrap: anywhere;
 }
 
 .hero-panel--masthead .hero-tagline,
