@@ -3,7 +3,7 @@ name: netball-stats
 # Stats runs in its own Compose project. Shared networks come from the netball-vps platform.
 services:
   stats-api:
-    image: netball-stats-api:vps
+    image: ${STATS_API_IMAGE:-netball-stats-api:vps}
     build:
       context: ../..
       dockerfile: Dockerfile
@@ -48,13 +48,19 @@ services:
       stats_egress:
 
   stats-web:
-    image: netball-stats-web:vps
+    image: ${STATS_WEB_IMAGE:-netball-stats-web:vps}
     build:
       context: ../..
       dockerfile: deploy/vps/Dockerfile.web
     restart: unless-stopped
     depends_on:
       - stats-api
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--output-document=/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     mem_limit: 128m
     logging: *bounded-logs
     networks:
@@ -77,12 +83,15 @@ services:
       NETBALL_STATS_DB_USER: netballstats_owner
       NETBALL_STATS_DB_PASSWORD: ${STATS_DB_OWNER_PASSWORD:?Set STATS_DB_OWNER_PASSWORD in the Stats env file}
       NETBALL_STATS_DB_SSLMODE: disable
+      NETBALL_STATS_REFRESH_CACHE_DIR: /cache
       R_PROFILE: ""
       R_PROFILE_USER: ""
       RENV_PROFILE_ALLOWED: "false"
     mem_limit: 4g
     cpus: 2.0
     logging: *bounded-logs
+    volumes:
+      - /opt/netball/cache/stats-refresh:/cache
     networks:
       - stats_db
       - stats_egress
@@ -102,12 +111,15 @@ services:
       NETBALL_STATS_DB_USER: netballstats_owner
       NETBALL_STATS_DB_PASSWORD: ${STATS_DB_OWNER_PASSWORD:?Set STATS_DB_OWNER_PASSWORD in the Stats env file}
       NETBALL_STATS_DB_SSLMODE: disable
+      NETBALL_STATS_INTERNATIONAL_CACHE_DIR: /cache
       R_PROFILE: ""
       R_PROFILE_USER: ""
       RENV_PROFILE_ALLOWED: "false"
     mem_limit: 2g
     cpus: 1.0
     logging: *bounded-logs
+    volumes:
+      - /opt/netball/cache/stats-international-refresh:/cache
     networks:
       - stats_db
       - stats_egress

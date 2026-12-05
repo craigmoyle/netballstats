@@ -4140,6 +4140,7 @@ caption.table-caption {
   }
 }
 
+/* build:query:start */
 .query-board {
   display: grid;
   gap: 1.25rem;
@@ -4703,6 +4704,7 @@ caption.table-caption {
 .query-table th:first-child {
   min-width: 11rem;
 }
+/* build:query:end */
 
 .table-meta {
   justify-self: end;
@@ -5924,6 +5926,7 @@ caption.table-caption {
   }
 }
 
+/* build:query:start */
 /* ================================================================
    Builder Modal Styles
    ================================================================ */
@@ -6507,7 +6510,9 @@ caption.table-caption {
     min-width: auto;
   }
 }
+/* build:query:end */
 
+/* build:international:start */
 /* ─── International archive: tabbed leader panels ─── */
 
 .tabbed-panel__tabs {
@@ -6557,4 +6562,262 @@ caption.table-caption {
   font-size: var(--text-sm);
   color: var(--text-muted);
   text-align: center;
+}
+
+.player-selector {
+  position: relative;
+}
+
+.suggestions-list {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% - 0.1rem);
+  left: 0;
+  right: 0;
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel-solid);
+  box-shadow: var(--shadow-lift);
+}
+
+.suggestions-list[hidden] {
+  display: none;
+}
+
+.suggestions-list__item {
+  width: 100%;
+  min-block-size: 44px;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.suggestions-list__item:hover,
+.suggestions-list__item.is-active {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+/* build:international:end */
+
+/* Editorial shell refresh shared by every public page. */
+.hero-copy .eyebrow,
+.hero-copy .intro-copy {
+  display: block;
+}
+
+.hero-panel--masthead {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(17rem, 0.65fr);
+  align-items: end;
+  gap: var(--space-lg);
+  padding-block: clamp(1rem, 2.5vw, 2.25rem) clamp(0.5rem, 1.5vw, 1rem);
+  border-top: 1px solid color-mix(in srgb, var(--accent-cool) 28%, var(--border));
+}
+
+.hero-panel--masthead .hero-copy,
+.hero-panel--masthead .hero-copy--home {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.hero-panel--masthead .hero-copy--home h1 {
+  max-width: 14ch;
+  font-size: clamp(3.35rem, 7vw, 6.8rem);
+  line-height: 0.9;
+  overflow-wrap: anywhere;
+}
+
+.hero-panel--masthead .hero-tagline,
+.hero-panel--masthead .intro-copy {
+  max-width: 62ch;
+  margin: 0;
+}
+
+.hero-scope-card {
+  align-self: end;
+}
+
+.hero-scope-card__card {
+  display: grid;
+  gap: 0.55rem;
+  padding: 1.15rem 1.25rem;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--accent-cool) 7%, transparent), transparent 52%),
+    var(--panel-solid);
+  border-color: color-mix(in srgb, var(--accent-cool) 18%, var(--border));
+  box-shadow: none;
+}
+
+.hero-scope-card__card h2 {
+  max-width: 14ch;
+  margin: 0;
+  font-size: clamp(1.35rem, 2.2vw, 1.85rem);
+  line-height: 1.08;
+}
+
+.hero-scope-card__card p {
+  margin: 0;
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: 0.55rem;
+}
+
+.hero-actions .button {
+  text-decoration: none;
+}
+
+.site-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) auto;
+  gap: var(--space-md) var(--space-lg);
+  align-items: end;
+  margin-top: var(--space-xl);
+  padding-block: var(--space-md) var(--space-lg);
+  border-top: 1px solid var(--border);
+}
+
+.site-footer__eyebrow {
+  margin-bottom: 0.35rem;
+  color: var(--accent-cool);
+  font-size: var(--type-xs);
+  font-weight: 600;
+  letter-spacing: var(--tracking-kicker);
+  text-transform: uppercase;
+}
+
+.site-footer__citation {
+  max-width: 72ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-ui-size);
+  line-height: 1.6;
+}
+
+.site-footer__links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.45rem;
+}
+
+.site-footer__links a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  padding: 0.65rem 0.9rem;
+  border: 1px solid var(--nav-pill-border);
+  border-radius: 999px;
+  color: var(--nav-pill-color);
+  font-size: var(--text-ui-size);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.site-footer__links a:hover,
+.site-footer__links a:focus-visible {
+  border-color: var(--nav-pill-active-border);
+  background: var(--nav-pill-active-bg);
+  color: var(--nav-pill-active-color);
+}
+
+@media (max-width: 900px) {
+  .hero-panel--masthead,
+  .site-footer {
+    grid-template-columns: 1fr;
+  }
+
+  .hero-scope-card,
+  .hero-scope-card__card {
+    width: 100%;
+  }
+
+  .site-footer__links {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 760px) {
+  .page-nav__divider {
+    display: none;
+  }
+
+  .stack-table tbody {
+    padding: 0.65rem;
+  }
+
+  .stack-table tr {
+    background:
+      linear-gradient(180deg, color-mix(in srgb, var(--accent-cool) 3%, transparent), transparent 48%),
+      var(--panel-solid);
+  }
+
+  .stack-table td::before,
+  .stack-table th::before {
+    color: var(--muted);
+    font-family: var(--body-font);
+    font-size: var(--type-xs);
+    font-weight: 600;
+    letter-spacing: var(--tracking-kicker);
+  }
+
+  .stack-table [data-stack-primary="true"] {
+    grid-column: 1 / -1;
+    font-family: var(--body-font);
+    font-size: 1.2rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    line-height: 1.3;
+  }
+
+  .stack-table--season [data-stack-primary="true"] {
+    font-size: 1.45rem;
+  }
+
+  .home-edge-grid,
+  .home-edge-primary-detail,
+  .home-edge-secondary,
+  .home-edge-stat-grid,
+  .home-edge-inline-section,
+  .home-edge-panel,
+  .home-edge-stat-table-shell {
+    min-width: 0;
+  }
+
+  .home-edge-stat-table-shell table {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .hero-panel--masthead .hero-copy--home h1 {
+    font-size: clamp(2.75rem, 14vw, 4.4rem);
+  }
+
+  .hero-actions,
+  .site-footer__links {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .hero-actions .button,
+  .site-footer__links a {
+    justify-content: center;
+    width: 100%;
+  }
+
+  .stack-table tr {
+    grid-template-columns: 1fr;
+  }
 }

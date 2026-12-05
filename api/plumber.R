@@ -43,6 +43,7 @@ source(file.path(repo_root_path, "api", "R", "helpers.R"), local = TRUE)
 source(file.path(repo_root_path, "api", "R", "telemetry_sink.R"), local = TRUE)
 source(file.path(repo_root_path, "api", "R", "international_helpers.R"), local = TRUE)
 source(file.path(repo_root_path, "api", "R", "parse_question.R"), local = TRUE)
+source(file.path(repo_root_path, "R", "query_contract.R"), local = TRUE)
 
 # Shared in-process cache for /meta responses (30-minute TTL).
 .meta_cache <- new.env(parent = emptyenv())
@@ -578,6 +579,24 @@ database_health_check <- function(include_metadata = FALSE) {
     ))
   }
 
+  required_tables <- c(
+    "matches", "teams", "players", "player_period_stats", "team_period_stats",
+    "player_match_stats", "player_match_participation", "player_match_positions", "team_match_stats"
+  )
+  missing_tables <- required_tables[!vapply(required_tables, function(table) DBI::dbExistsTable(conn, table), logical(1))]
+  if (length(missing_tables)) {
+    api_log("WARN", "db_schema_incomplete", error_message = paste(missing_tables, collapse = ","))
+    return(list(ok = FALSE, error = "The statistics database schema is incomplete. Rebuild the archive first."))
+  }
+  points_rows <- tryCatch(
+    query_rows(conn, "SELECT 1 AS ok FROM player_match_stats WHERE stat = 'points' LIMIT 1"),
+    error = function(error) error
+  )
+  if (inherits(points_rows, "error") || !nrow(points_rows)) {
+    api_log("WARN", "db_points_missing")
+    return(list(ok = FALSE, error = "The statistics database is missing materialized player points."))
+  }
+
   metadata <- tryCatch(
     query_rows(
       conn,
@@ -747,6 +766,63 @@ rows_to_records <- function(rows) {
   unname(lapply(seq_len(nrow(rows)), function(index) {
     record_to_scalars(as.list(rows[index, , drop = FALSE]))
   }))
+}
+
+execute_query_contract <- function(conn, contract, question = "") {
+  if (inherits(contract, "query_contract_error")) {
+    return(list(status = jsonlite::unbox("unsupported"), reason = jsonlite::unbox(contract$reason)))
+  }
+  validate_query_contract(contract)
+
+  is_simple_contract <- contract$shape %in% c("count", "list") ||
+    (identical(contract$shape, "record") && identical(contract$scope, "match"))
+  if (is_simple_contract && identical(contract$subject_type, "entity")) {
+    contract <- resolve_query_contract_subject(conn, contract)
+    if (inherits(contract, "query_contract_error")) {
+      return(list(status = jsonlite::unbox("unsupported"), reason = jsonlite::unbox(contract$reason)))
+    }
+  }
+
+  if (!identical(contract$domain, "domestic")) {
+    stop("The domestic query executor received an international contract.", call. = FALSE)
+  }
+
+  if (contract$shape %in% c("count", "list") ||
+      (identical(contract$shape, "record") && identical(contract$scope, "match"))) {
+    return(build_supported_query_response(conn, query_contract_to_simple_intent(contract, question)))
+  }
+
+  if (identical(contract$shape, "comparison")) {
+    return(build_comparison_query(contract$subjects, contract$stat, contract$seasons[[1]], conn))
+  }
+  if (identical(contract$shape, "trend")) {
+    return(build_trend_query(contract$subjects[[1]], contract$stat, if (length(contract$seasons)) contract$seasons else NULL, conn))
+  }
+  if (identical(contract$shape, "record")) {
+    if (identical(contract$ranking, "lowest")) {
+      return(list(
+        status = jsonlite::unbox("unsupported"),
+        intent_type = jsonlite::unbox("record"),
+        reason = jsonlite::unbox("All-time lowest records are not supported yet. Ask for a player's or team's lowest match instead.")
+      ))
+    }
+    return(build_record_query(
+      stat = contract$stat,
+      subject_type = if (identical(contract$subject_type, "team")) "team" else "player",
+      season = if (length(contract$seasons) == 1L) contract$seasons[[1]] else NULL,
+      conn = conn
+    ))
+  }
+  if (identical(contract$shape, "combination")) {
+    return(build_combination_query(
+      filters = contract$filters,
+      logical_operator = contract$logical_operator,
+      season = if (length(contract$seasons)) contract$seasons[[1]] else NULL,
+      conn = conn
+    ))
+  }
+
+  list(status = jsonlite::unbox("unsupported"), reason = jsonlite::unbox("That query shape is not supported yet."))
 }
 
 build_stat_summary <- function(rows, stats_order = NULL) {
@@ -928,18 +1004,21 @@ build_player_profile_payload <- function(player_row, stats_rows, identity_row = 
 #* @get /live
 #* @get /api/live
 function() {
-  list(status = "ok")
+  list(status = jsonlite::unbox("ok"))
 }
 
 #* @get /ready
 #* @get /api/ready
 function(res) {
-  readiness <- database_health_check(include_metadata = FALSE)
+  readiness <- database_health_check(include_metadata = TRUE)
   if (!readiness$ok) {
     return(json_error(res, 503, readiness$error))
   }
 
-  list(status = "ok", database = "ok")
+  list(
+    status = jsonlite::unbox("ok"),
+    database = jsonlite::unbox("ok")
+  )
 }
 
 #* @get /health
@@ -1260,9 +1339,21 @@ function(season = "", seasons = "", team_id = "", round = "", res) {
     player_filters <- apply_stat_filters(player_query, list(), seasons, team_id, round)
     player_summary <- query_rows(conn, player_filters$query, player_filters$params)
 
-    goals_query <- "SELECT COALESCE(SUM(value_number), 0) AS total_goals FROM team_period_stats WHERE stat = 'goals'"
-    goals_filters <- apply_stat_filters(goals_query, list(), seasons, team_id, round)
-    goals_summary <- query_rows(conn, goals_filters$query, goals_filters$params)
+    score_base <- build_match_result_team_query(
+      stat = "points",
+      seasons = seasons,
+      team_id = team_id,
+      source = if (has_home_venue_impact_rows(conn)) "hvir" else "matches"
+    )
+    goals_query <- paste(
+      "SELECT COALESCE(SUM(total_value), 0) AS total_goals",
+      "FROM (", score_base$query, ") match_scores WHERE 1 = 1"
+    )
+    if (!is.null(round)) {
+      goals_query <- paste0(goals_query, " AND round_number = ?round_number")
+      score_base$params$round_number <- as.integer(round)
+    }
+    goals_summary <- query_rows(conn, goals_query, score_base$params)
 
     metadata <- query_rows(
       conn,
@@ -1271,13 +1362,13 @@ function(season = "", seasons = "", team_id = "", round = "", res) {
     metadata_map <- setNames(metadata$value, metadata$key)
 
     list(
-      total_matches = match_summary$total_matches[[1]],
-      total_venues = match_summary$total_venues[[1]],
-      total_teams = team_summary$total_teams[[1]],
-      total_players = player_summary$total_players[[1]],
-      total_goals = round(as.numeric(goals_summary$total_goals[[1]]), 0),
-      refreshed_at = metadata_map[["refreshed_at"]] %||% NA_character_,
-      build_mode = metadata_map[["build_mode"]] %||% "production"
+      total_matches = jsonlite::unbox(match_summary$total_matches[[1]]),
+      total_venues = jsonlite::unbox(match_summary$total_venues[[1]]),
+      total_teams = jsonlite::unbox(team_summary$total_teams[[1]]),
+      total_players = jsonlite::unbox(player_summary$total_players[[1]]),
+      total_goals = jsonlite::unbox(round(as.numeric(goals_summary$total_goals[[1]]), 0)),
+      refreshed_at = jsonlite::unbox(metadata_map[["refreshed_at"]] %||% NA_character_),
+      build_mode = jsonlite::unbox(metadata_map[["build_mode"]] %||% "production")
     )
   }, error = function(error) {
     handle_request_error(error, res)
@@ -1695,6 +1786,9 @@ function(req, res, question = "", limit = "12", builder_source = FALSE, shape = 
     if (identical(tolower(req$REQUEST_METHOD), "post")) {
       # Parse JSON body if present
       raw_body <- req$postBody %||% ""
+      if (nchar(raw_body, type = "bytes") > 4096L) {
+        stop("Request body must be 4 KB or smaller.", call. = FALSE)
+      }
       if (nzchar(raw_body)) {
         body_data <- tryCatch({
           jsonlite::fromJSON(raw_body, simplifyVector = FALSE)
@@ -1709,6 +1803,9 @@ function(req, res, question = "", limit = "12", builder_source = FALSE, shape = 
           return(body_data)
         }
         # Merge body data with parameters
+        if (!is.list(body_data)) {
+          stop("Request body must be a JSON object.", call. = FALSE)
+        }
         if (is.list(body_data)) {
           builder_source <- body_data$builder_source %||% builder_source
           shape <- body_data$shape %||% shape
@@ -1723,95 +1820,26 @@ function(req, res, question = "", limit = "12", builder_source = FALSE, shape = 
       }
     }
 
-    # If builder_source=true, skip parsing and go straight to builder
     if (isTRUE(builder_source)) {
-      if (is.na(shape)) {
+      contract <- query_contract_from_domestic_builder(list(
+        shape = shape,
+        subjects = subjects,
+        subject = subject,
+        stat = stat,
+        seasons = seasons,
+        filters = filters,
+        logical_operator = logical_operator,
+        limit = 12L
+      ))
+      if (inherits(contract, "query_contract_error")) {
         res$status <- 400L
         return(list(
           status = jsonlite::unbox("error"),
-          error = jsonlite::unbox("Shape is required for builder submission")
+          error = jsonlite::unbox(contract$reason),
+          code = jsonlite::unbox("VALIDATION_ERROR")
         ))
       }
-
-      # Route to appropriate builder
-      if (identical(shape, "comparison")) {
-        season_val <- coerce_seasons(seasons, multiple = FALSE)
-        if (length(subjects) < 2 || is.na(subjects[[1]]) ||
-            is.na(stat) || is.na(season_val)) {
-          res$status <- 400L
-          return(list(
-            status = jsonlite::unbox("error"),
-            intent_type = jsonlite::unbox("comparison"),
-            error = jsonlite::unbox("Comparison requires subjects (2 items), stat, and valid season"),
-            code = jsonlite::unbox("VALIDATION_ERROR")
-          ))
-        }
-        builder_result <- build_comparison_query(
-          subjects = as.character(subjects),
-          stat = as.character(stat),
-          season = season_val,
-          conn = conn
-        )
-        return(builder_result)
-      } else if (identical(shape, "trend")) {
-        if (is.na(subject) || is.na(stat)) {
-          res$status <- 400L
-          return(list(
-            status = jsonlite::unbox("error"),
-            intent_type = jsonlite::unbox("trend"),
-            error = jsonlite::unbox("Trend requires subject and stat"),
-            code = jsonlite::unbox("VALIDATION_ERROR")
-          ))
-        }
-        builder_result <- build_trend_query(
-          subject = as.character(subject),
-          stat = as.character(stat),
-          seasons = coerce_seasons(seasons, multiple = TRUE),
-          conn = conn
-        )
-        return(builder_result)
-      } else if (identical(shape, "record")) {
-        if (is.na(stat)) {
-          res$status <- 400L
-          return(list(
-            status = jsonlite::unbox("error"),
-            intent_type = jsonlite::unbox("record"),
-            error = jsonlite::unbox("Record requires stat"),
-            code = jsonlite::unbox("VALIDATION_ERROR")
-          ))
-        }
-        builder_result <- build_record_query(
-          stat = as.character(stat),
-          subject_type = if (is.na(subject)) "player" else "team",
-          season = coerce_seasons(seasons, multiple = FALSE),
-          conn = conn
-        )
-        return(builder_result)
-      } else if (identical(shape, "combination")) {
-        if (!is.list(filters) || length(filters) == 0) {
-          res$status <- 400L
-          return(list(
-            status = jsonlite::unbox("error"),
-            intent_type = jsonlite::unbox("combination"),
-            error = jsonlite::unbox("Combination requires filters"),
-            code = jsonlite::unbox("VALIDATION_ERROR")
-          ))
-        }
-        builder_result <- build_combination_query(
-          filters = filters,
-          logical_operator = logical_operator %||% "AND",
-          season = coerce_seasons(seasons, multiple = FALSE),
-          conn = conn
-        )
-        return(builder_result)
-      } else {
-        res$status <- 400L
-        return(list(
-          status = jsonlite::unbox("error"),
-          error = jsonlite::unbox(paste0("Unknown shape: ", shape)),
-          code = jsonlite::unbox("INVALID_SHAPE")
-        ))
-      }
+      return(execute_query_contract(conn, contract))
     }
 
     # Attempt complex/simple preview parse for question-based queries
@@ -1824,51 +1852,21 @@ function(req, res, question = "", limit = "12", builder_source = FALSE, shape = 
         nzchar(preview_shape)
 
       if (isTRUE(preview_result$success) && identical(preview_result$status, "supported")) {
-        if (identical(preview_shape, "comparison")) {
-          builder_result <- build_comparison_query(
-            subjects = as.character(preview_result$parsed$subjects),
-            stat = as.character(preview_result$parsed$stat),
-            season = as.integer((preview_result$parsed$seasons %||% preview_result$parsed$season)[[1]]),
-            conn = conn
-          )
-          return(builder_result)
-        } else if (identical(preview_shape, "trend")) {
-          builder_result <- build_trend_query(
-            subject = as.character(preview_result$parsed$subject),
-            stat = as.character(preview_result$parsed$stat),
-            seasons = if (is.null(preview_result$parsed$seasons)) NULL else as.integer(preview_result$parsed$seasons),
-            conn = conn
-          )
-          return(builder_result)
-        } else if (identical(preview_shape, "record")) {
-          builder_result <- build_record_query(
-            stat = as.character(preview_result$parsed$stat),
-            subject_type = preview_result$parsed$subject_type %||% "player",
-            season = if (is.null(preview_result$parsed$season)) NULL else as.integer(preview_result$parsed$season),
-            conn = conn
-          )
-          return(builder_result)
-        } else if (identical(preview_shape, "combination")) {
-          builder_result <- build_combination_query(
-            filters = preview_result$parsed$filters,
-            logical_operator = preview_result$parsed$logical_operator %||% "AND",
-            season = if (is.null(preview_result$parsed$season)) NULL else as.integer(preview_result$parsed$season),
-            conn = conn
-          )
-          return(builder_result)
-        } else if (preview_shape %in% c("count", "highest", "lowest", "list")) {
-          limit <- parse_limit(limit, default = 12L, maximum = 25L)
-          intent <- build_simple_query_intent_from_preview(
-            conn,
-            question,
-            preview_result$parsed %||% list(),
-            limit = limit
-          )
-          if (!identical(intent$status, "supported")) {
-            return(intent)
-          }
-          return(build_supported_query_response(conn, intent))
+        limit <- parse_limit(limit, default = 12L, maximum = 25L)
+        contract <- query_contract_from_domestic_preview(preview_result, limit = limit)
+        if (inherits(contract, "query_contract_error")) {
+          return(list(status = jsonlite::unbox("unsupported"), reason = jsonlite::unbox(contract$reason)))
         }
+
+        if (contract$shape %in% c("count", "list") ||
+            (identical(contract$shape, "record") && identical(contract$scope, "match"))) {
+          intent <- parse_query_intent(conn, question, limit = limit)
+          if (!identical(intent$status, "supported")) return(intent)
+          resolved_contract <- query_contract_from_simple_intent(intent, limit = limit)
+          return(execute_query_contract(conn, resolved_contract, question))
+        }
+
+        return(execute_query_contract(conn, contract, question))
       }
 
       if (recognized_shape && identical(preview_result$status, "parse_help_needed")) {
@@ -1892,7 +1890,7 @@ function(req, res, question = "", limit = "12", builder_source = FALSE, shape = 
     if (!identical(intent$status, "supported")) {
       return(intent)
     }
-    build_supported_query_response(conn, intent)
+    execute_query_contract(conn, query_contract_from_simple_intent(intent, limit = limit), question)
   }, error = function(error) {
     handle_request_error(error, res)
   })
@@ -1913,6 +1911,10 @@ function(req, res) {
         success = jsonlite::unbox(FALSE),
         error = jsonlite::unbox("Request body is empty. Expected JSON with 'question' field.")
       ))
+    }
+    if (nchar(raw_body, type = "bytes") > 4096L) {
+      res$status <- 413L
+      return(list(success = jsonlite::unbox(FALSE), error = jsonlite::unbox("Request body must be 4 KB or smaller.")))
     }
 
     body_data <- tryCatch({
@@ -1939,12 +1941,18 @@ function(req, res) {
     }
 
     parse_result <- preview_ask_the_stats_parse(question_text)
+    parsed_contract <- if (isTRUE(parse_result$success) && identical(parse_result$status, "supported")) {
+      query_contract_from_domestic_preview(parse_result)
+    } else {
+      NULL
+    }
     response <- list(
-      success = jsonlite::unbox(isTRUE(parse_result$success)),
-      status = if (is.null(parse_result$status)) NULL else jsonlite::unbox(parse_result$status),
+      success = jsonlite::unbox(isTRUE(parse_result$success) && !inherits(parsed_contract, "query_contract_error")),
+      status = if (inherits(parsed_contract, "query_contract_error")) jsonlite::unbox("unsupported") else if (is.null(parse_result$status)) NULL else jsonlite::unbox(parse_result$status),
       shape = if (is.null(parse_result$shape)) NULL else jsonlite::unbox(parse_result$shape),
       confidence = jsonlite::unbox(parse_result$confidence %||% "LOW"),
       confidence_score = jsonlite::unbox(parse_result$confidence_score %||% 0),
+      contract_shape = if (is.null(parsed_contract) || inherits(parsed_contract, "query_contract_error")) NULL else jsonlite::unbox(parsed_contract$shape),
       parsed = if (is.null(parse_result$parsed)) NULL else record_to_scalars(parse_result$parsed),
       parsed_hints = if (is.null(parse_result$parsed_hints)) NULL else record_to_scalars(parse_result$parsed_hints),
       builder_prefill = if (is.null(parse_result$builder_prefill)) NULL else record_to_scalars(parse_result$builder_prefill),

@@ -111,6 +111,12 @@ const context = {
     NETBALL_STATS_CONFIG: {},
     NetballStatsUI: {
       buildUrl: (input) => input,
+      buildSurfaceCitationText: ({ segments = [] } = {}) => segments.filter(Boolean).join("; "),
+      bindSurfaceCitationCopy: () => {},
+      updateSurfaceCitation: (container, text, value, options = {}) => {
+        if (text) text.textContent = value || "";
+        if (container) container.hidden = options.visible === false;
+      },
       fetchJson: () => new Promise(() => {}),
       formatDate: (value) => value || "--",
       formatNumber: (value) => value == null ? "--" : String(value),
@@ -138,6 +144,7 @@ const context = {
   setTimeout,
   clearTimeout,
   URL,
+  URLSearchParams,
   Array,
   Promise
 };

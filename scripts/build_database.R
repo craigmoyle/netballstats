@@ -22,6 +22,7 @@ repo_root_path <- normalizePath(file.path(dirname(script_path()), ".."), mustWor
 source(file.path(repo_root_path, "R", "database.R"), local = TRUE)
 source(file.path(repo_root_path, "R", "bootstrap_fixtures.R"), local = TRUE)
 source(file.path(repo_root_path, "R", "player_reference.R"), local = TRUE)
+source(file.path(repo_root_path, "R", "scoring.R"), local = TRUE)
 source(file.path(repo_root_path, "api", "R", "helpers.R"), local = TRUE)
 config_path <- file.path(repo_root_path, "config", "competitions.csv")
 sample_mode <- identical(tolower(Sys.getenv("NETBALL_STATS_SAMPLE", "false")), "true")
@@ -124,10 +125,14 @@ load_sample_entries <- function() {
 # Skips unplayed matches and stops round iteration when first match of round is not found
 # Used during DB bootstrap to populate raw match data from superNetballR
 # @param competitions Data frame: must have season, phase, competition_id columns
-# @return List of entries, each containing: season, phase, competition_id, payload
+# @return List of entries containing metadata and either an in-memory payload or payload_file
 collect_live_entries <- function(competitions) {
   entries <- list()
   entry_index <- 0L
+  cache_dir <- trimws(Sys.getenv("NETBALL_STATS_REFRESH_CACHE_DIR", ""))
+  force_refresh <- identical(tolower(Sys.getenv("NETBALL_STATS_REFRESH_FORCE", "false")), "true")
+  current_season <- as.integer(format(Sys.Date(), "%Y"))
+  if (nzchar(cache_dir)) dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
 
   for (competition_index in seq_len(nrow(competitions))) {
     competition <- competitions[competition_index, , drop = FALSE]
@@ -141,7 +146,14 @@ collect_live_entries <- function(competitions) {
       round_entries <- 0L
 
       for (game_number in seq_len(10L)) {
-        payload <- fetch_match_payload(competition_id, round_number, game_number)
+        cache_file <- if (nzchar(cache_dir)) {
+          file.path(cache_dir, sprintf("%s-r%02d-g%02d.rds", competition_id, round_number, game_number))
+        } else {
+          ""
+        }
+        use_cache <- nzchar(cache_file) && file.exists(cache_file) && !force_refresh && season < current_season
+        payload <- if (use_cache) readRDS(cache_file) else fetch_match_payload(competition_id, round_number, game_number)
+        if (!use_cache && nzchar(cache_file)) atomic_save_rds(payload, cache_file, compress = "xz")
         if (match_not_found(payload)) {
           break
         }
@@ -156,7 +168,8 @@ collect_live_entries <- function(competitions) {
           season = season,
           phase = phase,
           competition_id = competition_id,
-          payload = payload
+          payload = if (!use_cache && !nzchar(cache_file)) payload else NULL,
+          payload_file = if (nzchar(cache_file)) cache_file else NULL
         )
       }
 
@@ -194,7 +207,7 @@ prepare_match_tables <- function(entries, competitions) {
 
   for (index in seq_along(entries)) {
     entry <- entries[[index]]
-    payload <- entry$payload
+    payload <- if (!is.null(entry$payload_file)) readRDS(entry$payload_file) else entry$payload
     match_info <- payload$matchInfo
 
     team_info <- dplyr::bind_rows(payload$teamInfo$team) %>%
@@ -462,6 +475,7 @@ prepare_match_tables <- function(entries, competitions) {
   }
 
   player_period_stats <- dplyr::bind_rows(player_stat_rows)
+  player_match_points <- build_player_match_points(player_period_stats)
   players <- player_period_stats %>%
     dplyr::filter(!is.na(player_id), !is.na(player_name), nzchar(player_name)) %>%
     dplyr::arrange(player_id, dplyr::desc(season), dplyr::desc(round_number), dplyr::desc(game_number), dplyr::desc(match_id)) %>%
@@ -512,6 +526,7 @@ prepare_match_tables <- function(entries, competitions) {
     player_aliases = player_aliases,
     team_period_stats = dplyr::bind_rows(team_stat_rows),
     player_period_stats = player_period_stats,
+    player_match_points = player_match_points,
     score_flow_events = dplyr::bind_rows(score_flow_event_rows),
     match_period_durations = dplyr::bind_rows(match_period_duration_rows),
     player_reference = reference_tables$player_reference,
@@ -578,7 +593,7 @@ configure_postgres_api_user <- function(conn) {
   DBI::dbExecute(conn, paste0("GRANT CONNECT ON DATABASE ", quoted_database, " TO ", quoted_username))
   DBI::dbExecute(conn, paste0("GRANT USAGE ON SCHEMA public TO ", quoted_username))
 
-  for (table_name in c("competitions", "matches", "teams", "players", "player_aliases", "team_period_stats", "player_period_stats", "player_match_stats", "player_match_positions", "team_match_stats", "home_venue_impact_rows", "home_venue_breakdown_rows", "score_flow_events", "match_period_durations", "match_lead_state", "match_scoreflow_summary", "player_reference", "player_season_demographics", "league_composition_summary", "league_composition_debut_bands", "metadata")) {
+  for (table_name in c("competitions", "matches", "teams", "players", "player_aliases", "team_period_stats", "player_period_stats", "player_match_stats", "player_match_positions", "player_match_participation", "team_match_stats", "home_venue_impact_rows", "home_venue_breakdown_rows", "score_flow_events", "match_period_durations", "match_lead_state", "match_scoreflow_summary", "player_reference", "player_season_demographics", "league_composition_summary", "league_composition_debut_bands", "metadata")) {
     quoted_table <- DBI::dbQuoteIdentifier(conn, DBI::Id(schema = "public", table = table_name))
     DBI::dbExecute(conn, paste0("GRANT SELECT ON TABLE ", quoted_table, " TO ", quoted_username))
   }
@@ -1098,7 +1113,6 @@ write_database <- function(tables, build_mode) {
       "  ROUND(CAST(SUM(stats.value_number) AS numeric), 2) AS match_value",
       "FROM player_period_stats AS stats",
       "WHERE stats.value_number IS NOT NULL",
-      "  AND stats.stat != 'points'",
       "GROUP BY stats.player_id, stats.match_id, stats.season, stats.round_number, stats.squad_id, stats.stat"
     ))
     # Primary access path: stat filter with top-N sort by match_value
@@ -1414,21 +1428,26 @@ write_database <- function(tables, build_mode) {
       "FROM player_match_participation"
     ))
 
-    # Synthesise points stat: goal1 + 2×goal2 per match. Stored in player_match_stats
-    # so leaders, game highs, and archive rank use idx_pms_stat_value directly.
+    # Publish one authoritative per-match points row. R/scoring.R has already
+    # handled legacy goals, modern goal1/goal2, missing components, and native points.
+    DBI::dbWriteTable(
+      conn,
+      "player_match_points_build",
+      tables$player_match_points,
+      temporary = TRUE,
+      overwrite = TRUE
+    )
     DBI::dbExecute(conn, paste(
       "INSERT INTO player_match_stats",
       "  (player_id, match_id, season, round_number, squad_id, squad_name, stat, match_value)",
-      "SELECT g1.player_id, g1.match_id, g1.season, g1.round_number, g1.squad_id, g1.squad_name, 'points',",
-      "  ROUND(CAST(COALESCE(g1.match_value, 0) + 2 * COALESCE(g2.match_value, 0) AS numeric), 2)",
-      "FROM player_match_stats g1",
-      "LEFT JOIN player_match_stats g2",
-      "  ON g1.player_id = g2.player_id AND g1.match_id = g2.match_id AND g2.stat = 'goal2'",
-      "WHERE g1.stat = 'goal1'",
-      "  AND NOT EXISTS (",
-      "    SELECT 1 FROM player_match_stats x",
-      "    WHERE x.player_id = g1.player_id AND x.match_id = g1.match_id",
-      "      AND x.stat = 'points'",
+      "SELECT points.player_id, points.match_id, points.season, points.round_number,",
+      "  points.squad_id, points.squad_name, points.stat, points.match_value",
+      "FROM player_match_points_build points",
+      "WHERE NOT EXISTS (",
+      "  SELECT 1 FROM player_match_stats native",
+      "  WHERE native.player_id = points.player_id",
+      "    AND native.match_id = points.match_id",
+      "    AND native.stat = 'points'",
       "  )"
     ))
 

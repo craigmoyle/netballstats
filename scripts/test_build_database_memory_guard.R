@@ -18,4 +18,14 @@ assert_true(
   "Expected build_database.R to trigger garbage collection during or immediately after raw payload processing."
 )
 
-cat("build_database.R releases processed payload memory during ETL.\n")
+assert_true(
+  grepl("payload_file", script_text) && grepl("readRDS\\(entry\\$payload_file\\)", script_text),
+  "Expected historical payloads to be spooled to disk and loaded one at a time instead of retained in the collection list."
+)
+
+assert_true(
+  grepl("NETBALL_STATS_REFRESH_FORCE", script_text),
+  "Expected an explicit full-source refresh escape hatch for historical corrections."
+)
+
+cat("build_database.R releases processed payload memory and spools historical downloads.\n")

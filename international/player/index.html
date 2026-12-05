@@ -21,6 +21,7 @@
     <link rel="stylesheet" href="/assets/styles.css">
     <script defer src="/assets/config.js"></script>
     <script defer src="/assets/telemetry.js"></script>
+    <script defer src="/assets/player-shared.js"></script>
     <script defer src="/assets/international-player.js"></script>
   </head>
   <body class="player-page">
@@ -35,11 +36,9 @@
           <span class="page-nav__divider" aria-hidden="true"></span>
           <a class="page-nav__link" href="/international/">Archive</a>
           <a class="page-nav__link" href="/international/players/">Players</a>
-          <a class="page-nav__link" href="/international/query/">Ask the stats</a>
+          <a class="page-nav__link" href="/international/query/">Ask</a>
           <a class="page-nav__link" href="/international/compare/">Compare</a>
           <span class="page-nav__divider" aria-hidden="true"></span>
-          <a class="page-nav__link" href="/ideas/">Ideas</a>
-          <a class="page-nav__link" href="/changelog/">Changelog</a>
           <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Current theme dark. Switch to light theme"><span class="theme-toggle__kicker">Reading mode</span><span class="theme-toggle__value">Night desk</span></button>
         </nav>
 
@@ -164,7 +163,7 @@
           </div>
         </div>
         <div class="table-wrapper">
-          <table class="season-table" aria-describedby="season-table-caption">
+          <table class="season-table stack-table stack-table--season" aria-describedby="season-table-caption">
             <caption id="season-table-caption" class="table-caption">Season totals for key stats.</caption>
             <thead>
               <tr id="season-stats-head"></tr>
@@ -175,5 +174,16 @@
       </section>
       </div>
     </main>
+    <footer class="page-shell site-footer" aria-label="Archive notes">
+      <div>
+        <p class="site-footer__eyebrow">Source and scope</p>
+        <p class="site-footer__citation">Statsball International is sourced from Champion Data. It includes only matches present in the available international catalogues, including selected national series and the 2015, 2019, and 2023 Netball World Cups.</p>
+      </div>
+      <nav class="site-footer__links" aria-label="Site notes">
+        <a href="/ideas/">Suggest an archive view</a>
+        <a href="/changelog/">Changelog</a>
+        <a href="https://mc.championdata.com/" target="_blank" rel="noopener noreferrer">Champion Data</a>
+      </nav>
+    </footer>
   </body>
 </html>
