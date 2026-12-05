@@ -65,7 +65,7 @@ result = await request("/query", {
 });
 assert.equal(result.response.status, 200);
 assert.equal(result.body.status, "supported");
-assert.equal(result.body.intent_type, "record");
+assert.equal(result.body.intent_type, "record", JSON.stringify(result.body));
 assert.equal(result.body.record.player, "Alex Archer");
 assert.equal(result.body.record.value, 9);
 assert.ok(Array.isArray(result.body.context));
