@@ -511,7 +511,8 @@ extract_match_stats_from_payload <- function(payload, kind, match_id_val, season
 
   result <- purrr::map_dfr(seq_along(source), function(i) {
     row <- source[[i]]
-    fields <- setdiff(names(row), c("playerId", "squadId", "startingPositionCode", "currentPositionCode"))
+    fields <- setdiff(names(row), c("playerId", "squadId", "startingPositionCode", "currentPositionCode",
+                                    if (identical(kind, "team")) "lastCentrePass"))
     values <- vapply(fields, function(field) {
       value <- row[[field]]
       if (is.null(value) || (length(value) == 1L && is.atomic(value) && is.na(value))) return(NA_real_)

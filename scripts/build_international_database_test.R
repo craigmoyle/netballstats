@@ -72,6 +72,13 @@ reserve_team <- extract_team_stats_from_payload(reserve_payload, 102000101L, 201
 assert_condition("reserve stats cannot alter team totals", identical(reserve_team$match_value[reserve_team$squad_id == 811L & reserve_team$stat == "feeds"], 78))
 assert_condition("team output columns match the publication schema", identical(names(team_stats), c("squad_id", "match_id", "season", "squad_name", "stat", "match_value")))
 
+recent_payload <- payload
+recent_payload$teamStats$team[[1]]$lastCentrePass <- "Q4 14:13"
+recent_payload$teamStats$team[[2]]$lastCentrePass <- "Q4 13:46"
+recent_team <- extract_team_stats_from_payload(recent_payload, 127950101L, 2025L)
+assert_condition("text-only last centre pass is not treated as a numeric stat", !"lastCentrePass" %in% recent_team$stat)
+assert_condition("other team stats survive text-only metadata", identical(recent_team$match_value[recent_team$squad_id == 811L & recent_team$stat == "feeds"], 78))
+
 player_stats <- extract_player_stats_from_payload(payload, 102000101L, 2017L)
 player_value <- function(player, stat) {
   player_stats$match_value[player_stats$player_id == player & player_stats$stat == stat]
