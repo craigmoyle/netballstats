@@ -30,11 +30,34 @@ assert_condition("complete fixture statuses are canonical", identical(matches$ma
 assert_condition("fixture teams are extracted", nrow(teams) == 2L)
 assert_condition("invalid scores stay missing at the low-level helper", is.na(safe_convert_number("bad")))
 
+raw_match <- list(roundNumber = 1L, matchNumber = 1L, matchId = 118560101L,
+                  matchStatus = "complete", utcStartTime = "2022-05-07T00:05:00Z",
+                  homeSquadId = 7176L, homeSquadName = "Mainland", homeSquadScore = 56L,
+                  awaySquadId = 7175L, awaySquadName = "Central Manawa", awaySquadScore = 50L)
+single_fixture <- extract_international_fixture(list(fixture = list(match = raw_match)))
+assert_condition("singleton fixture returns its actual match", nrow(single_fixture) == 1L && single_fixture$matchId[[1]] == 118560101L)
+multi_fixture <- extract_international_fixture(list(fixture = list(match = list(raw_match, raw_match))))
+assert_condition("multi-match fixture retains both entries", nrow(multi_fixture) == 2L)
+assert_condition("malformed fixture fails closed", tryCatch({ extract_international_fixture(list(fixture = list(match = "invalid"))); FALSE }, error = function(e) TRUE))
+
 competitions <- data.frame(comp_id = c(1L, 2L, 3L, 4L, 4L, 5L, 5L),
                            competition_name = c(NA, "Women's Test", "Men's Test", NA, "Known name", NA, "U19 Test"))
 filtered <- filter_international_competitions(competitions)
 assert_condition("unnamed competitions survive name filtering", setequal(filtered$comp_id, c(1L, 2L, 4L)))
 assert_condition("known duplicate names are retained before filtering", identical(filtered$competition_name[filtered$comp_id == 4L], "Known name"))
+
+quad_competitions <- data.frame(
+  comp_id = c(12117L, 122117L),
+  competition_name = c("2023 January Netball Quad Series Finals", "2023 January Quad Series Finals"),
+  application_source = c("netball_aus", "england_netball")
+)
+quad_filtered <- filter_international_competitions(quad_competitions)
+assert_condition("known malformed duplicate preserves the real finals fixture", identical(quad_filtered$comp_id, 12117L))
+missing_quad_target_fails <- tryCatch({
+  filter_international_competitions(quad_competitions[2, , drop = FALSE])
+  FALSE
+}, error = function(e) TRUE)
+assert_condition("missing real finals fixture fails instead of dropping competition", missing_quad_target_fails)
 
 failed <- FALSE
 tryCatch(
@@ -59,6 +82,16 @@ assert_condition("source failure did not degrade to demo success", failed)
 # Selected fields from Champion Data's 2017 Quad Series match 102000101:
 # https://mc.championdata.com/data/10200/102000101.json (matchStats).
 payload <- jsonlite::fromJSON("scripts/international_match_fixture.json", simplifyVector = FALSE)
+saved_source_download <- download_international_json
+requested_path <- NULL
+download_international_json <- function(path) {
+  requested_path <<- path
+  list(matchStats = payload)
+}
+aliased_match <- download_international_match(10634L, 105680401L)
+download_international_json <- saved_source_download
+assert_condition("match download uses the fixture's actual match ID", identical(requested_path, "10634/105680401.json"))
+assert_condition("match download retains the source payload", identical(aliased_match, payload))
 team_stats <- extract_team_stats_from_payload(payload, 102000101L, 2017L)
 team_value <- function(squad, stat) {
   team_stats$match_value[team_stats$squad_id == squad & team_stats$stat == stat]
@@ -79,6 +112,19 @@ recent_team <- extract_team_stats_from_payload(recent_payload, 127950101L, 2025L
 assert_condition("text-only last centre pass is not treated as a numeric stat", !"lastCentrePass" %in% recent_team$stat)
 assert_condition("other team stats survive text-only metadata", identical(recent_team$match_value[recent_team$squad_id == 811L & recent_team$stat == "feeds"], 78))
 
+aliased_payload <- payload
+aliased_payload$playerStats$player[[1]]$attempt1 <- 14
+aliased_payload$playerStats$player[[1]]$attempt2 <- 3
+aliased_payload$teamStats$team[[1]]$attempt1 <- 14
+aliased_payload$teamStats$team[[1]]$attempt2 <- 3
+for (extract in list(extract_player_stats_from_payload, extract_team_stats_from_payload)) {
+  aliased <- extract(aliased_payload, 102000101L, 2017L)
+  assert_condition("match-total shot attempts retain canonical stat names", all(c("attempts1", "attempts2") %in% aliased$stat) && !any(c("attempt1", "attempt2") %in% aliased$stat))
+}
+conflicting_attempts <- aliased_payload
+conflicting_attempts$playerStats$player[[1]]$attempts1 <- 99
+assert_condition("duplicate shot-attempt aliases fail closed", tryCatch({ extract_player_stats_from_payload(conflicting_attempts, 102000101L, 2017L); FALSE }, error = function(e) TRUE))
+
 player_stats <- extract_player_stats_from_payload(payload, 102000101L, 2017L)
 player_value <- function(player, stat) {
   player_stats$match_value[player_stats$player_id == player & player_stats$stat == stat]
@@ -88,6 +134,11 @@ assert_condition("player minutes are not summed across periods", identical(playe
 assert_condition("player recorded zero remains zero", identical(player_value(80343L, "points"), 0))
 assert_condition("position codes are not fabricated numeric stats", !any(player_stats$stat %in% c("startingPositionCode", "currentPositionCode")))
 assert_condition("player output columns match the publication schema", identical(names(player_stats), c("player_id", "match_id", "squad_id", "season", "squad_name", "stat", "match_value")))
+unknown_position <- payload
+unknown_position$playerStats$player[[1]]$currentPositionCode <- "Unknown"
+unknown_position$playerStats$player[[1]]$startingPositionCode <- "Unknown"
+unknown_participation <- extract_player_participation_from_payload(unknown_position, 102000101L, 2017L)
+assert_condition("unknown position metadata remains missing", is.na(unknown_participation$current_position_code[[1]]) && is.na(unknown_participation$starting_position_code[[1]]))
 
 missing_payload <- payload
 missing_payload$playerStats$player[[1]]$points <- NULL
@@ -222,6 +273,13 @@ local({
   assert_condition("collector retains source player minutes", identical(players$match_value[players$player_id == 80052L & players$stat == "minutesPlayed"], 62))
   assert_condition("only collected match is marked trusted", identical(tables$international_matches$stats_source, c("teamStats", NA_character_)))
   assert_condition("only validated player match is marked trusted", identical(tables$international_matches$player_stats_source, c("playerStats", NA_character_)))
+  postmatch <- payload
+  postmatch$matchInfo$matchStatus <- "postmatch"
+  saveRDS(postmatch, match_cache)
+  untrusted <- collect_international_refresh()
+  assert_condition("postmatch snapshot remains unverified and is not cached", all(is.na(untrusted$international_matches$stats_source)) && all(is.na(untrusted$international_matches$player_stats_source)) && !file.exists(match_cache))
+  assert_condition("postmatch stats are not published as source totals", nrow(untrusted$international_player_match_stats) == 0L && nrow(untrusted$international_team_match_stats) == 0L && nrow(untrusted$international_player_match_participation) == 0L)
+  saveRDS(payload, match_cache)
   publication_test <- function(conn) {
     create_international_tables(conn)
     if ("stats_source" %in% DBI::dbListFields(conn, "international_matches")) {
@@ -258,6 +316,16 @@ local({
     failed <- FALSE
     tryCatch(publish_checked_international_refresh(conn, legacy_missing), error = function(e) failed <<- grepl("coverage", conditionMessage(e)))
     assert_condition("legacy match coverage failure rolls back migration", failed && !any(c("stats_source", "player_stats_source") %in% DBI::dbListFields(conn, "international_matches")) && DBI::dbGetQuery(conn, "SELECT match_value FROM international_team_match_stats")$match_value[[1]] == 999)
+    legacy_identity <- tables$international_players[1, , drop = FALSE]
+    legacy_identity$player_id <- 999999L
+    insert_players(conn, legacy_identity)
+    publish_checked_international_refresh(conn, untrusted)
+    assert_condition("postmatch refresh preserves unmarked historical team, player and participation rows", DBI::dbGetQuery(conn, "SELECT COUNT(*) AS n FROM international_team_match_stats WHERE stat = 'legacy_only' AND match_value = 999")$n[[1]] == 1 && DBI::dbGetQuery(conn, "SELECT COUNT(*) AS n FROM international_player_match_stats WHERE stat = 'legacy_only_player'")$n[[1]] == 1 && DBI::dbGetQuery(conn, "SELECT COUNT(*) AS n FROM international_player_match_participation WHERE player_id = 999999")$n[[1]] == 1 && all(is.na(DBI::dbGetQuery(conn, "SELECT stats_source FROM international_matches")$stats_source)))
+    DBI::dbExecute(conn, "DELETE FROM international_players WHERE player_id = 999999")
+    failed <- FALSE
+    tryCatch(publish_checked_international_refresh(conn, untrusted), error = function(e) failed <<- grepl("identit", conditionMessage(e)))
+    assert_condition("postmatch legacy rows without player identities fail without deleting stats", failed && DBI::dbGetQuery(conn, "SELECT COUNT(*) AS n FROM international_player_match_participation WHERE player_id = 999999")$n[[1]] == 1)
+    insert_players(conn, legacy_identity)
     publish_checked_international_refresh(conn, tables)
     stored <- DBI::dbGetQuery(conn, "SELECT match_value FROM international_team_match_stats WHERE squad_id = 811 AND stat = 'centrePassToGoalPerc'")
     markers <- DBI::dbGetQuery(conn, "SELECT stats_source FROM international_matches ORDER BY match_id")$stats_source
@@ -292,6 +360,9 @@ local({
     assert_condition("teamStats provenance does not make legacy player keys trusted", DBI::dbGetQuery(conn, "SELECT COUNT(*) AS n FROM international_player_match_stats WHERE stat = 'legacy_only_player'")$n[[1]] == 0 && DBI::dbGetQuery(conn, "SELECT COUNT(*) AS n FROM international_player_match_participation WHERE player_id = 999999")$n[[1]] == 0)
     snapshot <- function() lapply(international_refresh_table_names(), function(name) DBI::dbReadTable(conn, name))
     before <- snapshot()
+    failed <- FALSE
+    tryCatch(publish_checked_international_refresh(conn, untrusted), error = function(e) failed <<- grepl("coverage", conditionMessage(e)))
+    assert_condition("postmatch cannot downgrade previously trusted match data", failed && identical(snapshot(), before))
 
     # Reuse the real match data, changing only the fields under validation.
     third_squad <- payload
@@ -378,6 +449,17 @@ local({
     value <- stored_player$match_value[stored_player$player_id == corrected_row$player_id & stored_player$match_id == corrected_row$match_id & stored_player$stat == corrected_row$stat]
     assert_condition("unconfirmed participation may disappear and trusted values may be corrected", length(value) == 1L && value == 123 && DBI::dbGetQuery(conn, "SELECT COUNT(*) AS n FROM international_player_match_participation")$n[[1]] == nrow(corrected$international_player_match_participation))
     publish_checked_international_refresh(conn, tables)
+    DBI::dbExecute(conn, "UPDATE international_matches SET match_status = 'complete' WHERE match_id = 102000102")
+    stat_free_before <- snapshot()
+    failed <- FALSE
+    tryCatch(publish_checked_international_refresh(conn, tables), error = function(e) failed <<- grepl("coverage", conditionMessage(e)))
+    assert_condition("a stat-free completed match cannot revert to scheduled", failed && identical(snapshot(), stat_free_before))
+    missing_stat_free <- tables
+    missing_stat_free$international_matches <- missing_stat_free$international_matches[1, , drop = FALSE]
+    failed <- FALSE
+    tryCatch(publish_checked_international_refresh(conn, missing_stat_free), error = function(e) failed <<- grepl("coverage", conditionMessage(e)))
+    assert_condition("a stat-free completed match cannot disappear", failed && identical(snapshot(), stat_free_before))
+    DBI::dbExecute(conn, "UPDATE international_matches SET match_status = 'scheduled' WHERE match_id = 102000102")
     missing_match <- tables
     missing_match$international_matches <- missing_match$international_matches[-1, , drop = FALSE]
     missing_match$international_player_match_stats <- missing_match$international_player_match_stats[FALSE, , drop = FALSE]

@@ -45,6 +45,7 @@ Client → edge (TLS, `netball-vps`) → `stats-web` (static files, headers, API
 
 - `netball-stats-full` (weekly) and `netball-stats-international` rebuild the archive with `stats-full-refresh` and `stats-international-refresh`. They share a lock.
 - Historical domestic payloads are read from the private cache; the current season is always fetched again. International cache files for the current season are reused only after an interrupted job and removed after a completed run. Set `NETBALL_STATS_REFRESH_FORCE=true` on a manual job to discard both caches and fetch every source row.
+- A completed international fixture whose match payload is still `postmatch` keeps its existing legacy stats without provenance markers. Ask the Stats excludes those stats; the snapshot is not cached, and a previously verified match cannot be downgraded. The refresh defaults to a five-minute per-statement database timeout unless explicitly configured otherwise.
 - `netball-stats-telemetry-report` writes the weekly usage report.
 
 Run a job manually with `sudo docker compose --env-file /opt/netball/stats.env -f compose.yaml --profile jobs run --rm --no-deps <service>`.
