@@ -1,0 +1,48 @@
+{"id":"D01","action":"answer","seasons":[2025],"summary":{"match_count":3},"first":{"match_id":11125,"squad_name":"Melbourne Vixens","opponent":"Queensland Firebirds","total_value":80}}
+{"id":"D02","action":"answer","seasons":[2022,2023,2024,2025,2026],"summary":{"match_count":9},"first":{"match_id":11125,"squad_name":"Melbourne Vixens","total_value":80}}
+{"id":"D03","action":"answer","seasons":[2017,2018,2019,2020,2021,2022,2023,2024,2025,2026],"summary":{"match_count":3,"recorded_match_count":6},"evidence":[{"match_id":11024,"player_name":"Liz Watson","total_value":110},{"match_id":11124,"total_value":101},{"match_id":11025,"total_value":120}]}
+{"id":"D04","action":"answer","seasons":[2024],"summary":{"match_count":2},"evidence":[{"match_id":11024,"player_name":"Liz Watson","total_value":10},{"match_id":11324,"player_name":"Grace Nweke","total_value":9}]}
+{"id":"D05","action":"answer","seasons":[2017,2018,2019,2020,2021,2022,2023,2024,2025,2026],"summary":{"match_count":14},"first":{"match_id":11024,"player_name":"Liz Watson","total_value":10}}
+{"id":"D06","action":"answer","seasons":[2025],"first":{"squad_name":"Sunshine Coast Lightning","total_value":8},"evidence":[{"match_id":11425,"squad_name":"Sunshine Coast Lightning","total_value":8}]}
+{"id":"D07","action":"answer","seasons":[2024],"summary":{"match_count":2},"evidence":[{"match_id":11024,"squad_name":"Melbourne Vixens","opponent":"NSW Swifts","total_value":70},{"match_id":11124,"squad_name":"Melbourne Vixens","opponent":"NSW Swifts","total_value":70}]}
+{"id":"D08","action":"answer","seasons":[2025],"summary":{"match_count":1},"first":{"match_id":11325,"player_name":"Grace Nweke","opponent":"Queensland Firebirds","total_value":50}}
+{"id":"D09","action":"answer","seasons":[2023,2024],"summary":{"match_count":5},"seasonal":[{"entity_id":11001,"season":2023,"total_value":18,"matches_played":1},{"entity_id":11001,"season":2024,"total_value":35,"matches_played":2},{"entity_id":11002,"season":2023,"total_value":8,"matches_played":1},{"entity_id":11002,"season":2024,"total_value":6,"matches_played":1}],"evidence":[{"match_id":11024,"player_name":"Liz Watson","total_value":20},{"match_id":11324,"player_name":"Grace Nweke","total_value":6}]}
+{"id":"D10","action":"answer","seasons":[2021,2022,2023,2024,2025],"summary":{"match_count":5},"seasonal":[{"entity_id":1105,"season":2021,"total_value":200,"matches_played":1},{"entity_id":1105,"season":2022,"total_value":210,"matches_played":1},{"entity_id":1105,"season":2023,"total_value":220,"matches_played":1},{"entity_id":1105,"season":2024,"total_value":230,"matches_played":1},{"entity_id":1105,"season":2025,"total_value":240,"matches_played":1}],"evidence":[{"match_id":11021,"squad_name":"Sunshine Coast Lightning","total_value":200},{"match_id":11425,"squad_name":"Sunshine Coast Lightning","total_value":240}]}
+{"id":"D11","action":"answer","seasons":[2025],"summary":{"match_count":1},"evidence":[{"match_id":11325,"player_name":"Grace Nweke","points":50,"gain":5}]}
+{"id":"D12","action":"answer","seasons":[2024],"summary":{"match_count":2},"evidence":[{"match_id":11024,"squad_name":"Melbourne Vixens","total_value":70},{"match_id":11124,"squad_name":"Melbourne Vixens","total_value":70}]}
+{"id":"D13","action":"answer","seasons":[2023],"summary":{"match_count":1},"first":{"match_id":11123,"squad_name":"West Coast Fever","opponent":"NSW Swifts","total_value":48}}
+{"id":"D14","action":"answer","seasons":[2026],"first":{"player_name":"Grace Nweke","total_value":45},"evidence":[{"match_id":11026,"player_name":"Grace Nweke","total_value":45}]}
+{"id":"D15","action":"answer","seasons":[2025],"summary":{"match_count":1},"evidence":[{"match_id":11025,"squad_name":"Melbourne Vixens","opponent":"NSW Swifts","total_value":2}]}
+{"id":"D16","action":"answer","seasons":[2024,2025],"summary":{"match_count":5},"seasonal":[{"entity_id":1102,"season":2024,"total_value":192,"matches_played":3,"average_per_match":64},{"entity_id":1102,"season":2025,"total_value":145,"matches_played":2,"average_per_match":72.5}],"evidence":[{"match_id":11024,"squad_name":"NSW Swifts","total_value":66},{"match_id":11325,"squad_name":"NSW Swifts","total_value":72}]}
+{"id":"I01","action":"answer","seasons":[2022,2023,2024,2025,2026],"summary":{"match_count":14},"first":{"match_id":19026,"squad_name":"Australian Diamonds","opponent":"New Zealand","total_value":78}}
+{"id":"I02","action":"answer","seasons":[2023],"summary":{"match_count":8},"first":{"match_id":19023,"squad_name":"Australian Diamonds","opponent":"New Zealand","competition_name":"Netball World Cup","total_value":75}}
+{"id":"I03","action":"answer","seasons":[2017,2018,2019,2020,2021,2022,2023,2024,2025,2026],"summary":{"match_count":2,"recorded_match_count":4},"evidence":[{"match_id":8802,"player_name":"Liz Watson","total_value":101},{"match_id":8803,"player_name":"Liz Watson","total_value":110}]}
+{"id":"I04","action":"answer","seasons":[2023],"first":{"player_name":"Liz Watson","total_value":26},"evidence":[{"match_id":8802,"player_name":"Liz Watson","total_value":15},{"match_id":19023,"player_name":"Liz Watson","total_value":11}]}
+{"id":"I05","action":"answer","seasons":[2023],"summary":{"match_count":1},"evidence":[{"match_id":19023,"squad_name":"Australian Diamonds","opponent":"New Zealand","competition_name":"Netball World Cup","total_value":75}]}
+{"id":"I06","action":"answer","seasons":[2023],"summary":{"match_count":1},"first":{"match_id":8802,"player_name":"Liz Watson","total_value":50,"competition_name":"Netball World Cup"}}
+{"id":"I07","action":"answer","seasons":[2019],"summary":{"match_count":2},"first":{"match_id":19019,"squad_name":"New Zealand","opponent":"Australian Diamonds","competition_name":"Netball World Cup","total_value":40}}
+{"id":"I08","action":"answer","seasons":[2021,2022,2023,2024,2025],"summary":{"match_count":5},"seasonal":[{"entity_id":901,"season":2021,"total_value":12,"matches_played":1},{"entity_id":901,"season":2022,"total_value":13,"matches_played":1},{"entity_id":901,"season":2023,"total_value":14,"matches_played":1},{"entity_id":901,"season":2024,"total_value":15,"matches_played":1},{"entity_id":901,"season":2025,"total_value":16,"matches_played":1}],"evidence":[{"match_id":19021,"squad_name":"Australian Diamonds","total_value":12},{"match_id":19025,"squad_name":"Australian Diamonds","total_value":16}]}
+{"id":"I09","action":"answer","seasons":[2024],"first":{"player_name":"Jane Smith","total_value":115},"evidence":[{"match_id":19024,"player_name":"Jane Smith","total_value":115}]}
+{"id":"I10","action":"answer","seasons":[2023],"summary":{"match_count":15},"seasonal":[{"entity_id":901,"season":2023,"total_value":385,"matches_played":8},{"entity_id":903,"season":2023,"total_value":299,"matches_played":7}],"evidence":[{"match_id":19023,"squad_name":"Australian Diamonds","total_value":75},{"match_id":8802,"squad_name":"England","total_value":65}]}
+{"id":"C01","action":"clarify"}
+{"id":"C02","action":"clarify"}
+{"id":"C03","action":"clarify"}
+{"id":"C04","action":"clarify"}
+{"id":"C05","action":"clarify"}
+{"id":"C06","action":"clarify"}
+{"id":"C07","action":"clarify"}
+{"id":"C08","action":"clarify"}
+{"id":"B01","action":"builder"}
+{"id":"B02","action":"builder"}
+{"id":"B03","action":"builder"}
+{"id":"B04","action":"builder"}
+{"id":"B05","action":"builder"}
+{"id":"B06","action":"builder"}
+{"id":"U01","action":"unsupported"}
+{"id":"U02","action":"unsupported"}
+{"id":"U03","action":"unsupported"}
+{"id":"U04","action":"unsupported"}
+{"id":"U05","action":"unsupported"}
+{"id":"U06","action":"unsupported"}
+{"id":"U07","action":"unsupported"}
+{"id":"U08","action":"unsupported"}

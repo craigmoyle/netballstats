@@ -32,11 +32,13 @@ International data is sourced from Champion Data via the `netballR` package and 
 - `/api/international/player-profile` - Individual player profiles
 - `/api/international/leaders` - Leaderboards
 - `/api/international/matches` - Match listings
-- `/api/international/query` - Supported natural-language archive queries; unknown question shapes return `unsupported`
+- `/api/ask` - Shared local interpreter for domestic and international questions, with server-validated typed drafts for match records, player thresholds and combinations, selected leaderboards, team wins, domestic season trends and comparisons, and international team intercept trends and score comparisons. It returns an archive-backed answer, clarification, builder handoff, or unsupported result. Single-use continuations enforce a maximum of three read-only SQL statements across clarification and builder follow-up.
+- `/api/query` - Legacy structured query-builder endpoint
+- `/api/international/query` - Legacy international query endpoint
 
 ### Database Refresh
 
-International data is refreshed using the `scripts/build_international_database.R` script, which uses the `netballR` package to fetch data from Champion Data. The script creates separate tables with an `international_` prefix to keep data isolated from the main Super Netball dataset.
+International data is refreshed using the `scripts/build_international_database.R` script, which uses the `netballR` package to fetch data from Champion Data. The script creates separate tables with an `international_` prefix to keep data isolated from the main Super Netball dataset. The revised pipeline records separate player and team match-total provenance; Ask the Stats excludes older unverified player rows and team-stat trends until a successful full refresh. Audit source coverage and compare the rebuilt data before enabling a release.
 
 ## Repository layout
 

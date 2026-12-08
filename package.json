@@ -6,8 +6,10 @@
     "build": "node scripts/build_static.mjs",
     "test:query": "node scripts/test_query_builder.mjs && node scripts/test_query_rendering.mjs && node scripts/test_query_copy_clarity.mjs",
     "test:api": "node scripts/ci_api_contract.mjs",
+    "test:api-regression": "Rscript scripts/test_api_regression.R",
+    "test:ask-corpus": "node scripts/test_ask_stats_v1_api.mjs --self-test && node scripts/test_ask_stats_v1_api.mjs",
     "test:browser": "node scripts/test_browser_journeys.mjs",
-    "test:static": "node scripts/test_static_build.mjs && node scripts/test_player_shared.mjs && node scripts/test_query_contract_frontend.mjs && node scripts/verify_design_refresh.mjs",
+    "test:static": "node scripts/test_static_build.mjs && node scripts/test_player_shared.mjs && node scripts/test_query_contract_frontend.mjs && node scripts/verify_design_refresh.mjs && node scripts/verify_ask_stats_v1_corpus.mjs",
     "verify": "npm run test:query && npm run test:static && node scripts/verify_home_edge_breakdown.mjs && node scripts/verify_league_composition_ui.mjs && node scripts/verify_homepage_stats.mjs && node scripts/verify_weekly_report_email.mjs",
     "build:verify": "npm run build && npm run verify"
   },

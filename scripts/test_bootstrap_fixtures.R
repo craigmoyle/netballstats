@@ -88,4 +88,73 @@ assert_true(
   "Bootstrap should preserve numeric match ids so future full builds overwrite the same matches cleanly."
 )
 
+# Exercise the production archive row and fixture INSERT, capturing the latter's
+# actual DBI parameters without running a refresh or requiring a database.
+walk_calls <- function(x, predicate) {
+  if (is.call(x) && predicate(x)) return(list(x))
+  if (is.recursive(x)) return(unlist(lapply(as.list(x), walk_calls, predicate), recursive = FALSE))
+  list()
+}
+build_expressions <- parse(file.path(repo_root, "scripts", "build_database.R"))
+archive_rows <- walk_calls(build_expressions, function(x) {
+  identical(x[[1]], quote(`<-`)) && identical(x[[2]], quote(match_rows[[index]]))
+})
+fixture_writes <- walk_calls(build_expressions, function(x) {
+  identical(x[[1]], quote(DBI::dbExecute)) &&
+    length(x) >= 3L && is.character(x[[3]]) && grepl("INSERT INTO matches", x[[3]], fixed = TRUE)
+})
+assert_true(length(archive_rows) == 1L && length(fixture_writes) == 1L,
+            "Expected one archive row builder and one fixture writer.")
+
+`%||%` <- function(x, y) if (is.null(x)) y else x
+first_or_missing_definition <- Filter(function(x) {
+  is.call(x) && identical(x[[1]], quote(`<-`)) && identical(x[[2]], quote(first_or_missing))
+}, as.list(build_expressions))
+assert_true(length(first_or_missing_definition) == 1L, "Expected the archive's missing-value helper.")
+eval(first_or_missing_definition[[1]])
+capture_tibble <- function(...) list(...)
+capture_execute <- function(conn, statement, params) list(statement = statement, params = params)
+archive_row <- archive_rows[[1]]
+archive_row[[3]][[1]] <- quote(capture_tibble)
+fixture_write <- fixture_writes[[1]]
+fixture_write[[1]] <- quote(capture_execute)
+
+index <- 1L
+entry <- list(season = 2026L, phase = "regular", competition_id = 291L)
+home_team <- data.frame(squad_name = "Home")
+away_team <- data.frame(squad_name = "Away")
+scores <- data.frame(squad_id = c(1L, 2L), score = c(60, 55))
+conn <- NULL
+match_id <- 123L
+current_season <- 2026L
+competition_phase <- "regular"
+round_number <- 1L
+game_number <- 2L
+venue_id <- 3L
+home_squad_id <- 1L
+away_squad_id <- 2L
+home_name <- "Home"
+away_name <- "Away"
+statuses <- list(" CoMplete ", "  SCHEDULED\t", "", "   ", NA_character_, NULL)
+expected <- c("complete", "scheduled", "", "", NA_character_, NA_character_)
+for (i in seq_along(statuses)) {
+  match_info <- list(matchId = match_id, roundNumber = round_number, matchNumber = game_number,
+                     matchStatus = statuses[[i]], homeSquadId = 1L, awaySquadId = 2L)
+  match_rows <- vector("list", 1L)
+  eval(archive_row)
+  assert_true(identical(match_rows[[1]]$match_status, expected[[i]]),
+              paste("Unexpected archive status for case", i))
+  assert_true(identical(match_rows[[1]]$home_score, 60), "Archive scores must be preserved.")
+
+  m <- list(competitionId = 291L, matchType = "regular", matchStatus = statuses[[i]],
+            localStartTime = "2026-01-01", utcStartTime = "2026-01-01", venueName = "Venue")
+  written <- eval(fixture_write)
+  assert_true(grepl("match_type, match_status, venue_id", written$statement, fixed = TRUE),
+              "Fixture writer must bind the status between match type and venue.")
+  assert_true(identical(written$params[[8]], expected[[i]]),
+              paste("Unexpected fixture writer status parameter for case", i))
+  assert_true(identical(written$params[[7]], "regular") && identical(written$params[[9]], 3L),
+              "Fixture writer must preserve neighbouring parameters.")
+}
+
 cat("Bootstrap fixture regression checks passed\n")

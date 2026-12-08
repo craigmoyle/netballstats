@@ -94,6 +94,21 @@ bad_contract <- query_contract(
 )
 assert_true(isTRUE(inherits(bad_contract, "query_contract_error")), "Invalid comparison should be explicit, not executable.")
 
+for (missing_shape in list(NULL, NA, character())) {
+  missing_builder_shape <- query_contract_from_domestic_builder(list(shape = missing_shape, subject = "Vixens"))
+  assert_true(inherits(missing_builder_shape, "query_contract_error") &&
+                identical(missing_builder_shape$reason, "Shape is required."),
+              "Missing builder shape must return a structured shape validation error.")
+  missing_preview_shape <- query_contract_from_domestic_preview(list(shape = missing_shape))
+  assert_true(inherits(missing_preview_shape, "query_contract_error") &&
+                identical(missing_preview_shape$reason, "Shape is required."),
+              "Missing preview shape must return a structured shape validation error.")
+  missing_contract_shape <- query_contract(domain = "domestic", shape = missing_shape)
+  assert_true(inherits(missing_contract_shape, "query_contract_error") &&
+                identical(missing_contract_shape$reason, "Shape is required."),
+              "Missing contract shape must return a structured shape validation error.")
+}
+
 all_time_record <- query_contract_from_domestic_builder(list(
   shape = "record",
   subjects = NA,

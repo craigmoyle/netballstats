@@ -1,3 +1,7 @@
+.international_refresh_file <- tail(Filter(Negate(is.null), lapply(sys.frames(), function(frame) frame$ofile)), 1L)[[1L]]
+source(file.path(dirname(.international_refresh_file), "ask_stats_versions.R"), local = TRUE)
+rm(.international_refresh_file)
+
 international_refresh_table_names <- function() {
   c(
     "international_player_match_stats",
@@ -76,6 +80,7 @@ publish_international_refresh <- function(conn, tables, create_schema, write_tab
     }
 
     write_tables(conn, tables)
+    advance_ask_stats_version(conn, "international")
   })
 
   invisible(tables)

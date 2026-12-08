@@ -44,6 +44,11 @@ source(file.path(repo_root_path, "api", "R", "telemetry_sink.R"), local = TRUE)
 source(file.path(repo_root_path, "api", "R", "international_helpers.R"), local = TRUE)
 source(file.path(repo_root_path, "api", "R", "parse_question.R"), local = TRUE)
 source(file.path(repo_root_path, "R", "query_contract.R"), local = TRUE)
+source(file.path(repo_root_path, "R", "ask_stats_interpreter.R"), local = TRUE)
+source(file.path(repo_root_path, "R", "ask_stats_runtime.R"), local = TRUE)
+source(file.path(repo_root_path, "R", "ask_stats_builder.R"), local = TRUE)
+source(file.path(repo_root_path, "R", "ask_stats_rankings.R"), local = TRUE)
+source(file.path(repo_root_path, "R", "ask_stats_international_seasonal.R"), local = TRUE)
 
 # Shared in-process cache for /meta responses (30-minute TTL).
 .meta_cache <- new.env(parent = emptyenv())
@@ -580,13 +585,21 @@ database_health_check <- function(include_metadata = FALSE) {
   }
 
   required_tables <- c(
-    "matches", "teams", "players", "player_period_stats", "team_period_stats",
-    "player_match_stats", "player_match_participation", "player_match_positions", "team_match_stats"
+    "matches", "teams", "players", "player_aliases", "player_period_stats", "team_period_stats",
+    "player_match_stats", "player_match_participation", "player_match_positions", "team_match_stats",
+    "ask_stats_versions"
   )
   missing_tables <- required_tables[!vapply(required_tables, function(table) DBI::dbExistsTable(conn, table), logical(1))]
   if (length(missing_tables)) {
     api_log("WARN", "db_schema_incomplete", error_message = paste(missing_tables, collapse = ","))
     return(list(ok = FALSE, error = "The statistics database schema is incomplete. Rebuild the archive first."))
+  }
+  versions <- tryCatch(query_rows(conn, "SELECT domain, token FROM ask_stats_versions"), error = function(error) error)
+  if (inherits(versions, "error") || nrow(versions) != 2L ||
+      !setequal(as.character(versions$domain), c("domestic", "international")) ||
+      !all(vapply(as.character(versions$token), ask_stats_valid_version, logical(1)))) {
+    api_log("WARN", "db_ask_versions_unavailable")
+    return(list(ok = FALSE, error = "The statistics database is missing valid Ask the Stats generations."))
   }
   points_rows <- tryCatch(
     query_rows(conn, "SELECT 1 AS ok FROM player_match_stats WHERE stat = 'points' LIMIT 1"),
@@ -703,7 +716,15 @@ scoreflow_table_unavailable <- function(res) {
 build_meta_payload <- function(conn) {
   metadata <- query_rows(conn, "SELECT key, value FROM metadata")
   metadata_map <- setNames(metadata$value, metadata$key)
-  seasons <- query_rows(conn, "SELECT DISTINCT season FROM matches ORDER BY season DESC")$season
+  season_rows <- query_rows(conn, paste(
+    "SELECT season, MAX(CASE WHEN home_score IS NOT NULL AND away_score IS NOT NULL",
+    "AND (to_jsonb(m)->>'match_status' = 'complete' OR NOT", ask_stats_domestic_status_available, ") THEN 1 ELSE 0 END) AS completed,",
+    "(SELECT COALESCE(json_agg(DISTINCT stat ORDER BY stat), '[]'::json)::text FROM player_match_stats WHERE match_value IS NOT NULL AND stat IS NOT NULL) AS observed_player_stats",
+    "FROM matches m GROUP BY season ORDER BY season DESC"
+  ))
+  seasons <- season_rows$season
+  completed_seasons <- seasons[season_rows$completed == 1L]
+  observed_player_stats <- if (nrow(season_rows)) jsonlite::fromJSON(season_rows$observed_player_stats[[1]]) else character()
   teams <- query_rows(
     conn,
     "SELECT squad_id, squad_name, squad_code, squad_colour FROM teams ORDER BY squad_name"
@@ -712,6 +733,8 @@ build_meta_payload <- function(conn) {
   list(
     default_season = if (length(seasons)) seasons[[1]] else NA_integer_,
     seasons = seasons,
+    completed_seasons = completed_seasons,
+    builder_player_stats = observed_player_stats,
     teams = teams,
     team_stats = metadata_stat_catalog(metadata_map, "team_stats_json", DEFAULT_TEAM_STATS),
     player_stats = metadata_stat_catalog(metadata_map, "player_stats_json", DEFAULT_PLAYER_STATS),
@@ -1755,6 +1778,356 @@ function(season = "", seasons = "", team_id = "", round = "", stat = "points", s
     ))
   }, error = function(error) {
     handle_request_error(error, res)
+  })
+}
+
+ask_stats_handoff_prefill <- function(values, domain, question) {
+  values <- values %||% list()
+  values$domain <- domain
+  if (!is.null(values$seasons)) values$seasons <- as.list(values$seasons)
+
+  entities <- values$entities %||% if (!is.null(values$entity$name)) list(values$entity) else list()
+  subjects <- lapply(entities, function(entity) entity$name)
+  subjects <- Filter(Negate(is.null), subjects)
+  subject_type <- values$entity$type %||% values$group_type %||% NULL
+  shape <- values$shape %||% NULL
+  if (identical(shape, "match_record")) {
+    shape <- if (isTRUE(values$ranking %in% c("highest", "lowest"))) values$ranking else NULL
+  } else if (identical(shape, "team_wins")) {
+    shape <- "wins"
+  } else if (identical(shape, "threshold_count")) {
+    shape <- if (isTRUE(subject_type %in% c("players", "teams"))) "list" else if (length(subjects)) "count" else NULL
+  } else if (!is.null(shape) && !shape %in% c("count", "list", "highest", "lowest", "record", "comparison", "trend", "combination")) {
+    shape <- NULL
+  }
+  stat <- values$measure %||% NULL
+  if (identical(stat, "team_match_score")) stat <- "points"
+  conditions <- values$conditions %||% list()
+  if (!length(conditions) && is.list(values$threshold)) {
+    conditions <- list(c(list(measure = values$measure), values$threshold))
+  } else if (!length(conditions) && !is.null(values$threshold) && !is.null(values$comparator)) {
+    conditions <- list(list(measure = values$measure, comparator = values$comparator, threshold = values$threshold))
+  }
+  filters <- lapply(conditions, function(condition) {
+    list(stat = if (identical(condition$measure, "team_match_score")) "points" else condition$measure,
+         operator = condition$comparator, threshold = condition$threshold)
+  })
+  list(
+    domain = domain, shape = shape, subject_type = subject_type,
+    subjects = subjects, subject = if (length(subjects)) subjects[[1]] else NULL,
+    stat = stat, seasons = values$seasons, season_window = values$season_window,
+    ranking = values$ranking, scope = values$scope,
+    team_filter = values$team_filter$name, opponent = values$opponent,
+    competition = values$competition, filters = filters,
+    logical_operator = values$logical_operator %||% values$logic,
+    question = question, interpreted = values
+  )
+}
+
+#* Compile a question or standalone typed draft into a bounded, archive-backed answer.
+#* @post /ask
+#* @post /api/ask
+#* @serializer unboxedJSONNullNA
+function(req, res) {
+  raw_body <- req$postBody %||% ""
+  if (!nzchar(raw_body)) return(json_error(res, 400L, "Request body is required."))
+  if (nchar(raw_body, type = "bytes") > 4096L) return(json_error(res, 413L, "Request body must be 4 KB or smaller."))
+
+  body <- tryCatch(jsonlite::fromJSON(raw_body, simplifyVector = FALSE), error = function(error) NULL)
+  if (!is.list(body) || is.null(names(body)) || anyDuplicated(names(body))) {
+    return(json_error(res, 400L, "Request body must be a JSON object with unique fields."))
+  }
+  domain <- body[["domain", exact = TRUE]] %||% ""
+  typed <- "draft" %in% names(body)
+  if (typed == ("question" %in% names(body))) {
+    return(json_error(res, 400L, "Provide exactly one of question or draft."))
+  }
+  if (typed && length(setdiff(names(body), c("domain", "draft", "clarification_used", "continuation")))) {
+    return(json_error(res, 400L, "Unexpected draft request field."))
+  }
+  question <- if (typed) NULL else body[["question", exact = TRUE]]
+  if (!is.character(domain) || length(domain) != 1L || is.na(domain) || !domain %in% c("domestic", "international")) {
+    return(json_error(res, 400L, "domain must be domestic or international."))
+  }
+  if (typed && is.list(body[["draft", exact = TRUE]]) && "clarification_used" %in% names(body)) {
+    draft <- body[["draft", exact = TRUE]]
+    if (identical(draft[["shape", exact = TRUE]], "leaderboard") ||
+        identical(draft[["shape", exact = TRUE]], "combination") ||
+        identical(draft[["shape", exact = TRUE]], "team_wins") ||
+        (identical(domain, "international") && identical(draft[["shape", exact = TRUE]], "comparison")) ||
+        (identical(draft[["shape", exact = TRUE]], "threshold_count") && is.list(draft[["entity", exact = TRUE]]) &&
+         identical(draft[["entity", exact = TRUE]][["type", exact = TRUE]], "players"))) {
+      return(json_error(res, 400L, "Unexpected draft request field."))
+    }
+  }
+  clarification_used <- body[["clarification_used", exact = TRUE]]
+  if ("clarification_used" %in% names(body) && (!is.logical(clarification_used) || length(clarification_used) != 1L || is.na(clarification_used))) {
+    return(json_error(res, 400L, "clarification_used must be a boolean."))
+  }
+  clarification_used <- isTRUE(clarification_used)
+  if (typed && clarification_used) return(json_error(res, 400L, "Draft requests cannot continue a clarification."))
+  has_continuation <- "continuation" %in% names(body)
+  token <- body[["continuation", exact = TRUE]]
+  if (has_continuation && (!is.character(token) || length(token) != 1L || is.na(token) || !grepl("^[0-9a-f]{64}$", token))) {
+    return(json_error(res, 400L, "Invalid continuation. Please start again."))
+  }
+  if (clarification_used && !has_continuation) return(json_error(res, 400L, "Clarification expired or unavailable. Please start again."))
+  if (!typed) {
+    if (!is.character(question) || length(question) != 1L || is.na(question) || !nzchar(trimws(question))) {
+      return(json_error(res, 400L, "question must be a non-empty string."))
+    }
+    if (nchar(question) > 500L) return(json_error(res, 413L, "question must be 500 characters or fewer."))
+  }
+
+  conn <- tryCatch(get_db_conn(), error = function(error) error)
+  if (inherits(conn, "error")) return(database_unavailable(res, conn))
+
+  tryCatch({
+    ask_stats_bind_connection(conn)
+    previous <- if (has_continuation) ask_stats_take_continuation(token, domain) else NULL
+    if (has_continuation && is.null(previous)) return(json_error(res, 400L, "Invalid or expired continuation. Please start again."))
+    if (!is.null(previous) && !typed && (!clarification_used || !previous$state %in% c("clarify", "builder"))) {
+      return(json_error(res, 400L, "Invalid continuation state. Please start again."))
+    }
+    context <- new.env(parent = emptyenv())
+    context$domain <- domain
+    context$client <- if (is.null(previous)) ask_stats_client_bucket(req) else previous$client
+    context$used <- if (is.null(previous)) 0L else previous$used
+    context$expires <- if (is.null(previous)) NULL else previous$expires
+    if (is.null(previous)) {
+      catalog <- load_ask_stats_catalog(conn, domain, context)
+    } else {
+      catalog <- previous$catalog
+      context$version <- previous$version
+    }
+    context$catalog <- catalog
+    finish <- function(response) {
+      if (as.character(response$action %||% "") %in% c("clarify", "builder")) {
+        if (!is.null(previous)) ask_stats_evidence_rows(conn, "SELECT 1 AS marker", list(), context)
+        response$continuation <- jsonlite::unbox(ask_stats_issue_continuation(context, as.character(response$action)))
+      }
+      response$query_budget <- list(used = jsonlite::unbox(context$used), maximum = jsonlite::unbox(3L))
+      response
+    }
+    if (typed) {
+      compiled <- compile_ask_stats_builder(body[["draft", exact = TRUE]], domain, catalog)
+      if (!identical(compiled$status, "ok")) {
+        res$status <- 400L
+        safe_fields <- c("draft", "domain", "shape", "entity", "entity.type", "entity.name", "entities",
+          "entities.1", "entities.1.type", "entities.1.name", "entities.2", "entities.2.type", "entities.2.name", "measure", "aggregation",
+          "ranking", "comparator", "threshold", "grain", "seasons", "seasons.kind", "season_window",
+          "season_window.kind", "season_window.count", "opponent", "opponent.type", "opponent.name",
+          "competition", "conditions", "conditions.1", "conditions.1.measure", "conditions.1.comparator", "conditions.1.threshold",
+          "conditions.2", "conditions.2.measure", "conditions.2.comparator", "conditions.2.threshold",
+          "conditions.3", "conditions.3.measure", "conditions.3.comparator", "conditions.3.threshold",
+          "logic", "team_filter", "team_filter.type", "team_filter.name", "catalog", "catalog.players", "catalog.teams", "catalog.player_stats", "catalog.team_stats",
+          "catalog.seasons", "catalog.competitions", "catalog.competition_seasons")
+        field <- if (compiled$field %in% safe_fields) compiled$field else NULL
+        message <- if (identical(compiled$code, "unavailable") && identical(field, "seasons")) {
+          "That season is not available in the archive."
+        } else if (compiled$code %in% c("unavailable", "invalid_value") && identical(field, "measure")) {
+          "That stat is not available in the archive."
+        } else "Invalid draft."
+        if (!is.null(previous)) message <- "Invalid draft. It was checked against the saved archive snapshot; current archive availability has not been verified."
+        response <- list(error = message, code = compiled$code, field = field,
+          query_budget = list(used = jsonlite::unbox(context$used), maximum = jsonlite::unbox(3L)))
+        if (!is.null(previous)) response$continuation <- jsonlite::unbox(ask_stats_issue_continuation(context, previous$state))
+        return(response)
+      }
+      plan <- compiled$plan
+      supported <- is.list(plan) && is.list(plan$entity) &&
+        ((plan$shape %in% c("leaderboard", "combination") && ask_stats_typed_rankings_valid(domain, plan, catalog)) ||
+         (identical(plan$shape, "team_wins") && (if (identical(domain, "international")) ask_stats_international_typed_wins_supported(plan, catalog) else ask_stats_team_count_plan(domain, plan, catalog))) ||
+         (identical(plan$shape, "threshold_count") && identical(plan$entity$type, "player")) ||
+         (identical(plan$shape, "threshold_count") && identical(plan$entity$type, "players") &&
+          ask_stats_typed_group_threshold_valid(domain, plan, catalog)) ||
+         (identical(plan$shape, "match_record") && plan$entity$type %in% c("player", "team")) ||
+         (plan$shape %in% c("trend", "comparison") && !is.null(ask_stats_seasonal_plan(domain, plan))) ||
+         (identical(domain, "international") && (ask_stats_international_typed_comparison_supported(plan, catalog) || ask_stats_international_typed_trend_supported(plan, catalog))))
+      if (!isTRUE(supported)) return(json_error(res, 400L, "Unsupported draft plan."))
+      interpretation <- list(action = "answer", plan = list(plan))
+    } else {
+      interpretation <- interpret_ask_stats_question(question, domain, catalog)
+    }
+    if (identical(interpretation$action, "clarify") && clarification_used) {
+      return(finish(list(
+        action = jsonlite::unbox("builder"),
+        status = jsonlite::unbox("parse_help_needed"),
+        reason = jsonlite::unbox("That still needs more detail, so I carried the parts I understood into the builder."),
+        builder_prefill = ask_stats_handoff_prefill(interpretation$understood, domain, question),
+        missing = as.list(interpretation$missing),
+        candidates = interpretation$candidates %||% list(),
+        query_budget = list(used = jsonlite::unbox(1L), maximum = jsonlite::unbox(3L)),
+        rows = list()
+      )))
+    }
+    if (identical(interpretation$action, "clarify")) {
+      understood <- interpretation$understood %||% list()
+      understood$domain <- domain
+      if (!is.null(understood$seasons)) understood$seasons <- as.list(understood$seasons)
+      return(finish(list(
+        action = jsonlite::unbox("clarify"),
+        status = jsonlite::unbox("parse_help_needed"),
+        clarification = jsonlite::unbox(ask_stats_clarification_text(interpretation$missing)),
+        missing = as.list(interpretation$missing),
+        understood = understood,
+        candidates = interpretation$candidates %||% list(),
+        query_budget = list(used = jsonlite::unbox(1L), maximum = jsonlite::unbox(3L)),
+        rows = list()
+      )))
+    }
+    if (identical(interpretation$action, "builder")) {
+      return(finish(list(
+        action = jsonlite::unbox("builder"),
+        status = jsonlite::unbox("parse_help_needed"),
+        reason = jsonlite::unbox(interpretation$reason),
+        builder_prefill = ask_stats_handoff_prefill(interpretation$prefill, domain, question),
+        unresolved = as.list(interpretation$unresolved %||% list()),
+        query_budget = list(used = jsonlite::unbox(1L), maximum = jsonlite::unbox(3L)),
+        rows = list()
+      )))
+    }
+    if (!identical(interpretation$action, "answer")) {
+      return(finish(list(
+        action = jsonlite::unbox("unsupported"),
+        status = jsonlite::unbox("unsupported"),
+        reason = jsonlite::unbox(interpretation$reason %||% "That question is outside the available archive."),
+        query_budget = list(used = jsonlite::unbox(1L), maximum = jsonlite::unbox(3L)),
+        rows = list()
+      )))
+    }
+
+    if (!is.list(interpretation$plan) || !length(interpretation$plan) || !all(vapply(interpretation$plan, is.list, logical(1)))) {
+      stop("Interpreter returned an invalid query plan.", call. = FALSE)
+    }
+    plan <- interpretation$plan[[1]]
+    # Expose only typed execution semantics, never the question or SQL parameters.
+    public_plan <- function(step) {
+      entity <- function(value) {
+        if (is.null(value)) return(NULL)
+        result <- list(type = value$type)
+        if (!is.null(value$name)) result$name <- value$name
+        result
+      }
+      shape <- step$shape
+      subject <- entity(step$entity)
+      if (identical(shape, "match_record") && identical(subject$type, "players")) {
+        subject <- list(type = "player", name = NULL)
+      }
+      if (!is.null(step$team_filter)) subject$team <- entity(step$team_filter)
+      result <- list(shape = shape)
+      known <- c("shape", "entity", "entities", "group_type", "measure", "ranking", "seasons", "season_window", "comparator", "threshold", "conditions", "team_filter", "competition", "grain", "opponent", "aggregation", "scope")
+      if (length(setdiff(names(step), known))) result$unexpected_fields <- TRUE
+      if (!is.null(step$group_type)) result$group_type <- step$group_type
+      if (identical(shape, "comparison")) {
+        result$entities <- lapply(step$entities, entity)
+        if (!is.null(subject) && length(result$entities) && !identical(subject, result$entities[[1]])) result$entity <- subject
+      } else result$entity <- subject
+      if (!identical(shape, "combination")) result$measure <- step$measure
+      if (shape %in% c("match_record", "leaderboard")) result$ranking <- step$ranking
+      if (shape %in% c("comparison", "trend")) {
+        result$grain <- step$grain
+      } else if (shape %in% c("threshold_count", "combination")) {
+        result$grain <- if (identical(step$grain, "match") && identical(step$entity$type, "players")) "player_match" else step$grain
+      } else if (!is.null(step$grain) && !(identical(shape, "match_record") && identical(step$grain, "match"))) result$grain <- step$grain
+      if (!is.null(step$aggregation)) result$aggregation <- if (step$aggregation %in% c("average", "total")) step$aggregation else "unrecognized"
+      if (!is.null(step$scope) && !identical(step$scope, "all_available")) result$scope <- if (step$scope %in% c("match", "season", "career")) step$scope else "unrecognized"
+      if (!identical(shape, "comparison") && length(step$entities)) result$entities <- lapply(step$entities, entity)
+      if (length(step$conditions)) {
+        result$conditions <- lapply(step$conditions, function(condition) {
+          value <- list(measure = condition$measure, comparator = condition$comparator, threshold = condition$threshold)
+          if (length(setdiff(names(condition), c("measure", "comparator", "threshold", "position")))) value$unexpected_fields <- TRUE
+          value
+        })
+      }
+      if (identical(shape, "combination")) {
+        # The rankings executor combines these predicates with AND.
+        result$logic <- "AND"
+        if (length(step$conditions)) {
+          first <- step$conditions[[1]]
+          if (!step$measure %in% vapply(step$conditions, `[[`, character(1), "measure")) result$measure <- step$measure
+          if (!identical(step$comparator, first$comparator)) result$comparator <- step$comparator
+          if (!identical(as.numeric(step$threshold), as.numeric(first$threshold))) result$threshold <- step$threshold
+        }
+      } else {
+        if (!is.null(step$comparator)) result$comparator <- step$comparator
+        if (!is.null(step$threshold)) result$threshold <- step$threshold
+      }
+      if (!is.null(step$opponent)) result$opponent <- entity(step$opponent)
+      if (!is.null(step$competition)) result$competition <- step$competition
+      if (!is.null(step$season_window)) {
+        window <- step$season_window
+        result$season_window <- window[intersect(c("kind", "count", "from", "to"), names(window))]
+        if (length(setdiff(names(window), c("kind", "count", "from", "to")))) result$season_window$unexpected_fields <- TRUE
+      } else if (identical(step$scope, "all_available")) result$seasons <- list(kind = "all_available")
+      else if (length(step$seasons)) result$seasons <- as.list(step$seasons)
+      else result$seasons <- list(kind = "all_available")
+      result
+    }
+    with_public_plan <- function(response) {
+      if (!is.null(response) && identical(as.character(response$action), "answer")) {
+        response$plan <- lapply(interpretation$plan, public_plan)
+      }
+      if (typed && !is.null(response)) {
+        response["question"] <- list(NULL)
+        if (identical(plan$shape, "threshold_count") && !is.null(response$parsed)) {
+          response$parsed["ranking"] <- list(NULL)
+        }
+      }
+      finish(response)
+    }
+    if (length(interpretation$plan) == 1L) {
+      group_shape <- plan$shape %in% c("leaderboard", "combination") ||
+        (identical(plan$shape, "threshold_count") && identical(plan$entity$type, "players"))
+      if (group_shape && (if (typed) {
+        if (plan$shape %in% c("leaderboard", "combination")) ask_stats_typed_rankings_valid(domain, plan, catalog)
+        else ask_stats_typed_group_threshold_valid(domain, plan, catalog)
+      } else ask_stats_rankings_supported(domain, plan, question, catalog))) {
+        return(with_public_plan(ask_stats_rankings_response(conn, domain, plan, catalog, context, typed = typed)))
+      }
+      if (identical(domain, "international") && plan$shape %in% c("comparison", "trend") &&
+          (if (typed) ask_stats_international_typed_comparison_supported(plan, catalog) || ask_stats_international_typed_trend_supported(plan, catalog)
+           else ask_stats_international_seasonal_supported(plan, question, catalog))) {
+        return(with_public_plan(ask_stats_international_seasonal_response(conn, plan, catalog, context)))
+      }
+    }
+    seasonal_entities <- if (plan$shape %in% c("comparison", "trend")) ask_stats_seasonal_plan(domain, plan) else NULL
+    team_count <- identical(plan$shape, "team_wins") ||
+      (identical(plan$shape, "threshold_count") && identical(plan$entity$type, "team"))
+    can_execute <- length(interpretation$plan) == 1L &&
+      (!plan$shape %in% c("comparison", "trend") ||
+       (!is.null(seasonal_entities) && (typed || ask_stats_seasonal_question_supported(question, plan, seasonal_entities)))) &&
+      (!team_count || (ask_stats_team_count_plan(domain, plan, catalog) &&
+       (typed || ask_stats_team_count_question_supported(question, plan, catalog$teams))))
+    execution <- if (can_execute) ask_stats_execute_plan(conn, domain, plan, catalog, context) else NULL
+    if (is.null(execution)) {
+      if (typed) return(json_error(res, 400L, "Unsupported draft plan."))
+      prefill <- ask_stats_handoff_prefill(plan, domain, question)
+      if (length(interpretation$plan) > 1L) {
+        prefill$interpreted_plan <- lapply(interpretation$plan, function(step) {
+          if (!is.null(step$seasons)) step$seasons <- as.list(step$seasons)
+          step
+        })
+      }
+      return(finish(list(
+        action = jsonlite::unbox("builder"),
+        status = jsonlite::unbox("parse_help_needed"),
+        reason = jsonlite::unbox("That archive question needs a query shape that is not enabled yet."),
+        builder_prefill = prefill,
+        query_budget = list(used = jsonlite::unbox(1L), maximum = jsonlite::unbox(3L)),
+        rows = list()
+      )))
+    }
+    with_public_plan(ask_stats_query_response(question, domain, plan, execution, catalog$seasons, typed = typed))
+  }, error = function(error) {
+    if (inherits(error, "ask_stats_stale")) {
+      res$status <- 409L
+      return(list(error = jsonlite::unbox("The archive changed. Please start again."),
+        code = jsonlite::unbox("archive_changed"), retryable = jsonlite::unbox(TRUE)))
+    }
+    if (inherits(error, "ask_stats_budget")) return(json_error(res, 409L, "The query budget is exhausted. Please start again."))
+    api_log("ERROR", "ask_stats_request_failed", error_class = class(error)[[1]] %||% "unknown")
+    json_error(res, 503L, "The statistics API is currently unavailable. Please try again shortly.")
   })
 }
 

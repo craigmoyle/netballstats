@@ -66,6 +66,13 @@ wrap_netball_api_call <- function(fn, ..., operation = "API call") {
   )
 }
 
+filter_international_competitions <- function(competitions) {
+  competitions %>%
+    dplyr::arrange(is.na(competition_name) | !nzchar(trimws(competition_name))) %>%
+    dplyr::distinct(comp_id, .keep_all = TRUE) %>%
+    dplyr::filter(is.na(competition_name) | !grepl("\\bMen's|\\bMens|U19|U-19|Under.19|Boys", competition_name, ignore.case = TRUE))
+}
+
 # Get competitions across all supported international sources
 get_all_international_competitions <- function() {
   api_log("INFO", "Discovering all international netball competitions...")
@@ -83,8 +90,8 @@ get_all_international_competitions <- function() {
   all_comps <- wrap_netball_api_call(
     netballR::listAllCompetitions,
     sources = sources,
-    deduplicate = TRUE,
-    on_error = "stop",
+    deduplicate = FALSE,
+    on_error = "error",
     operation = "listAllCompetitions"
   )
 
@@ -92,11 +99,10 @@ get_all_international_competitions <- function() {
     stop("International competition discovery returned no competitions.", call. = FALSE)
   }
 
-  api_log("INFO", sprintf("Got %d unique competitions across all sources", nrow(all_comps)))
+  api_log("INFO", sprintf("Got %d competition entries across all sources", nrow(all_comps)))
 
   # Exclude men's and youth competitions
-  filtered <- all_comps %>%
-    dplyr::filter(!grepl("Men's|Mens|U19|U-19|Under.19|Boys", competition_name, ignore.case = TRUE))
+  filtered <- filter_international_competitions(all_comps)
 
   api_log("INFO", sprintf("After filtering: %d competitions to process", nrow(filtered)))
   api_log("INFO", "Competitions list:")
@@ -109,6 +115,10 @@ get_all_international_competitions <- function() {
 # Safe number conversion
 safe_convert_number <- function(x) {
   suppressWarnings(as.numeric(as.character(x)))
+}
+
+international_unfinished_status <- function(status) {
+  is.na(status) | tolower(trimws(as.character(status))) != "complete"
 }
 
 # Process match data for international competitions
@@ -130,11 +140,10 @@ process_match_data <- function(fixture_data) {
     )
   }
   
-  non_scheduled <- !tolower(trimws(as.character(fixture_data$matchStatus))) %in%
-    c("scheduled", "pre-match", "prematch", "")
+  completed <- !international_unfinished_status(fixture_data$matchStatus)
   invalid_home_score <- is.na(suppressWarnings(as.numeric(as.character(fixture_data$homeSquadScore))))
   invalid_away_score <- is.na(suppressWarnings(as.numeric(as.character(fixture_data$awaySquadScore))))
-  if (any(non_scheduled & (invalid_home_score | invalid_away_score))) {
+  if (any(completed & (invalid_home_score | invalid_away_score))) {
     stop("Completed international fixtures contain invalid scores.", call. = FALSE)
   }
 
@@ -150,7 +159,7 @@ process_match_data <- function(fixture_data) {
       away_score = safe_convert_number(awaySquadScore),
       local_start_time = utcStartTime,
       utc_start_time = utcStartTime,
-      match_status = matchStatus,
+      match_status = tolower(trimws(as.character(matchStatus))),
       match_type = "international"
     ) %>%
     select(
@@ -219,6 +228,8 @@ create_international_tables <- function(conn) {
       local_start_time TEXT NOT NULL,
       utc_start_time TEXT NOT NULL,
       application_source TEXT,
+      stats_source TEXT,
+      player_stats_source TEXT,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
   ")
@@ -320,6 +331,12 @@ create_international_tables <- function(conn) {
   }
   if (!"application_source" %in% match_columns) {
     DBI::dbExecute(conn, "ALTER TABLE international_matches ADD COLUMN application_source TEXT")
+  }
+  if (!"stats_source" %in% match_columns) {
+    DBI::dbExecute(conn, "ALTER TABLE international_matches ADD COLUMN stats_source TEXT")
+  }
+  if (!"player_stats_source" %in% match_columns) {
+    DBI::dbExecute(conn, "ALTER TABLE international_matches ADD COLUMN player_stats_source TEXT")
   }
   dbExecute(conn, "CREATE INDEX IF NOT EXISTS idx_intl_player_stats_player ON international_player_match_stats(player_id)")
   dbExecute(conn, "CREATE INDEX IF NOT EXISTS idx_intl_player_stats_match ON international_player_match_stats(match_id)")
@@ -447,67 +464,86 @@ extract_player_info_from_payload <- function(payload) {
         player_name        = trimws(paste(firstname, surname)),
         canonical_name     = trimws(paste(firstname, surname))
       ) %>%
-      dplyr::distinct(player_id, .keep_all = TRUE) %>%
-      dplyr::filter(!is.na(player_id))
+      dplyr::filter(!is.na(player_id), !is.na(firstname), !is.na(surname),
+                    nzchar(trimws(firstname)), nzchar(trimws(surname))) %>%
+      dplyr::distinct(player_id, .keep_all = TRUE)
   }, error = function(e) {
     stop("Failed to extract international player info: ", conditionMessage(e), call. = FALSE)
   })
 }
 
-# Extract per-match player stats from a match payload using netballR::tidyPlayers.
-# Sums across periods to produce one row per (player, match, stat).
-extract_player_stats_from_payload <- function(payload, match_id_val, season_val) {
-  if (is.null(payload)) return(data.frame())
+# Match totals are authoritative; period values include non-additive fields.
+extract_match_stats_from_payload <- function(payload, kind, match_id_val, season_val) {
+  source <- if (kind == "player") payload$playerStats$player else payload$teamStats$team
+  teams <- payload$teamInfo$team
+  if (!length(source) || !length(teams)) {
+    stop("Missing international ", kind, " match stats or team info for match ", match_id_val, ".", call. = FALSE)
+  }
 
-  raw <- tryCatch(
-    netballR::tidyPlayers(payload),
-    error = function(e) {
-      stop("netballR::tidyPlayers failed: ", conditionMessage(e), call. = FALSE)
+  team_lookup <- dplyr::bind_rows(teams)
+  if (!all(c("squadId", "squadName") %in% names(team_lookup)) ||
+      anyNA(team_lookup$squadId) || anyNA(team_lookup$squadName) ||
+      any(!nzchar(trimws(team_lookup$squadName))) || anyDuplicated(team_lookup$squadId)) {
+    stop("Invalid team info for match ", match_id_val, ".", call. = FALSE)
+  }
+
+  entity_key <- if (kind == "player") "playerId" else "squadId"
+  ids <- vapply(source, function(row) {
+    value <- row[[entity_key]]
+    if (length(value) != 1L) return(NA_integer_)
+    suppressWarnings(as.integer(value))
+  }, integer(1))
+  squads <- vapply(source, function(row) {
+    if (length(row$squadId) != 1L) return(NA_integer_)
+    suppressWarnings(as.integer(row$squadId))
+  }, integer(1))
+  match_squads <- suppressWarnings(as.integer(c(payload$matchInfo$homeSquadId, payload$matchInfo$awaySquadId)))
+  if (anyNA(ids) || anyNA(squads) || anyDuplicated(ids) ||
+      length(match_squads) != 2L || anyNA(match_squads) ||
+      any(!squads %in% team_lookup$squadId) || any(!squads %in% match_squads)) {
+    stop("Invalid international ", kind, " match stats identifiers for match ", match_id_val, ".", call. = FALSE)
+  }
+  if (kind == "team") {
+    if (!setequal(squads, match_squads)) {
+      stop("Incomplete international team match stats for match ", match_id_val, ".", call. = FALSE)
     }
-  )
-  if (is.null(raw) || nrow(raw) == 0) return(data.frame())
-
-  api_log("INFO", sprintf("    Columns from tidyPlayers: %s", paste(names(raw), collapse = ", ")))
-
-  # Normalise column names to snake_case equivalents
-  rename_col <- function(df, from, to) {
-    if (from %in% names(df) && !to %in% names(df)) names(df)[names(df) == from] <- to
-    df
-  }
-  raw <- rename_col(raw, "playerId",  "player_id")
-  raw <- rename_col(raw, "squadId",   "squad_id")
-  raw <- rename_col(raw, "squadName", "squad_name")
-
-  val_col <- intersect(c("value", "periodValue", "statValue", "stat_value"), names(raw))[1]
-  if (is.na(val_col)) {
-    stop("Cannot identify value column in tidyPlayers output.", call. = FALSE)
   }
 
-  missing <- setdiff(c("player_id", "squad_id", "squad_name", "stat"), names(raw))
-  if (length(missing) > 0) {
-    stop("Missing player stats columns: ", paste(missing, collapse = ", "), ".", call. = FALSE)
+  result <- purrr::map_dfr(seq_along(source), function(i) {
+    row <- source[[i]]
+    fields <- setdiff(names(row), c("playerId", "squadId", "startingPositionCode", "currentPositionCode"))
+    values <- vapply(fields, function(field) {
+      value <- row[[field]]
+      if (is.null(value) || (length(value) == 1L && is.atomic(value) && is.na(value))) return(NA_real_)
+      number <- if (length(value) == 1L && is.atomic(value)) suppressWarnings(as.numeric(as.character(value))) else NA_real_
+      if (!is.finite(number)) {
+        stop("Invalid international ", kind, " stat ", field, " for match ", match_id_val, ".", call. = FALSE)
+      }
+      number
+    }, numeric(1))
+    present <- is.finite(values)
+    data.frame(
+      entity_id = rep(ids[[i]], sum(present)),
+      match_id = rep(as.integer(match_id_val), sum(present)),
+      squad_id = rep(squads[[i]], sum(present)),
+      season = rep(as.integer(season_val), sum(present)),
+      squad_name = rep(as.character(team_lookup$squadName[match(squads[[i]], team_lookup$squadId)]), sum(present)),
+      stat = fields[present], match_value = unname(values[present]),
+      stringsAsFactors = FALSE
+    )
+  })
+  if (!nrow(result)) stop("No numeric international ", kind, " match stats for match ", match_id_val, ".", call. = FALSE)
+  if (kind == "player") {
+    names(result)[names(result) == "entity_id"] <- "player_id"
+  } else {
+    result$entity_id <- NULL
+    result <- result[, c("squad_id", "match_id", "season", "squad_name", "stat", "match_value")]
   }
-
-  raw$value_num <- suppressWarnings(as.numeric(as.character(raw[[val_col]])))
-  raw$value_num <- ifelse(is.na(raw$value_num), 0, raw$value_num)
-
-  result <- raw %>%
-    dplyr::group_by(
-      player_id  = as.integer(player_id),
-      squad_id   = as.integer(squad_id),
-      squad_name = as.character(squad_name),
-      stat       = as.character(stat)
-    ) %>%
-    dplyr::summarise(match_value = sum(value_num, na.rm = TRUE), .groups = "drop") %>%
-    dplyr::mutate(
-      match_id = as.integer(match_id_val),
-      season   = as.integer(season_val)
-    ) %>%
-    dplyr::select(player_id, match_id, squad_id, season, squad_name, stat, match_value) %>%
-    dplyr::filter(!is.na(player_id))
-
-  api_log("INFO", sprintf("    ✅ %d stat rows for %d players", nrow(result), length(unique(result$player_id))))
   result
+}
+
+extract_player_stats_from_payload <- function(payload, match_id_val, season_val) {
+  extract_match_stats_from_payload(payload, "player", match_id_val, season_val)
 }
 
 extract_player_participation_from_payload <- function(payload, match_id_val, season_val) {
@@ -557,84 +593,7 @@ extract_player_participation_from_payload <- function(payload, match_id_val, sea
 }
 
 extract_team_stats_from_payload <- function(payload, match_id_val, season_val) {
-  if (is.null(payload) || is.null(payload$playerStats) || is.null(payload$playerStats$player)) {
-    return(data.frame())
-  }
-
-  tryCatch({
-    raw <- dplyr::bind_rows(payload$playerStats$player)
-    if (nrow(raw) == 0) return(data.frame())
-
-    rename_col <- function(df, from, to) {
-      if (from %in% names(df) && !to %in% names(df)) names(df)[names(df) == from] <- to
-      df
-    }
-    raw <- rename_col(raw, "playerId", "player_id")
-    raw <- rename_col(raw, "squadId", "squad_id")
-    raw <- rename_col(raw, "quartersPlayed", "quarters_played")
-    raw <- rename_col(raw, "minutesPlayed", "minutes_played")
-    raw <- rename_col(raw, "startingPositionCode", "starting_position_code")
-    raw <- rename_col(raw, "currentPositionCode", "current_position_code")
-
-    if (!"squad_id" %in% names(raw)) {
-      stop("Missing team stats column: squad_id", call. = FALSE)
-    }
-
-    team_lookup <- data.frame(squad_id = integer(), squad_name = character(), stringsAsFactors = FALSE)
-    if (!is.null(payload$teamInfo) && !is.null(payload$teamInfo$team)) {
-      team_lookup <- dplyr::bind_rows(payload$teamInfo$team)
-      if (nrow(team_lookup) > 0) {
-        team_lookup <- rename_col(team_lookup, "squadId", "squad_id")
-        team_lookup <- rename_col(team_lookup, "squadName", "squad_name")
-        if (!"squad_name" %in% names(team_lookup)) team_lookup$squad_name <- NA_character_
-        team_lookup <- team_lookup %>%
-          dplyr::transmute(
-            squad_id = as.integer(squad_id),
-            squad_name = as.character(squad_name)
-          ) %>%
-          dplyr::distinct(squad_id, .keep_all = TRUE)
-      }
-    }
-
-    excluded_cols <- c("player_id", "squad_id", "quarters_played", "minutes_played", "starting_position_code", "current_position_code")
-    candidate_cols <- setdiff(names(raw), excluded_cols)
-    stat_cols <- candidate_cols[vapply(candidate_cols, function(col) {
-      values <- raw[[col]]
-      if (is.list(values)) return(FALSE)
-      coerced <- suppressWarnings(as.numeric(as.character(values)))
-      any(!is.na(coerced)) || all(is.na(values))
-    }, logical(1))]
-
-    if (length(stat_cols) == 0) {
-      stop("No team stats columns found in playerStats payload.", call. = FALSE)
-    }
-
-    long_stats <- purrr::map_dfr(stat_cols, function(stat_col) {
-      data.frame(
-        squad_id = suppressWarnings(as.integer(raw$squad_id)),
-        stat = stat_col,
-        value = suppressWarnings(as.numeric(as.character(raw[[stat_col]]))),
-        stringsAsFactors = FALSE
-      )
-    })
-
-    result <- long_stats %>%
-      dplyr::filter(!is.na(squad_id)) %>%
-      dplyr::group_by(squad_id, stat) %>%
-      dplyr::summarise(match_value = sum(value, na.rm = TRUE), .groups = "drop") %>%
-      dplyr::left_join(team_lookup, by = "squad_id") %>%
-      dplyr::mutate(
-        match_id = as.integer(match_id_val),
-        season = as.integer(season_val),
-        squad_name = as.character(squad_name)
-      ) %>%
-      dplyr::select(squad_id, match_id, season, squad_name, stat, match_value)
-
-    api_log("INFO", sprintf("    ✅ %d team stat rows for %d squads", nrow(result), length(unique(result$squad_id))))
-    result
-  }, error = function(e) {
-    stop("Failed to extract international team stats: ", conditionMessage(e), call. = FALSE)
-  })
+  extract_match_stats_from_payload(payload, "team", match_id_val, season_val)
 }
 
 # Main execution
@@ -649,6 +608,18 @@ assert_unique_international_rows <- function(rows, keys, label) {
     stop(label, " contains duplicate primary-key rows.", call. = FALSE)
   }
   invisible(rows)
+}
+
+assert_international_player_identities <- function(players, player_stats, participation) {
+  valid_players <- if (nrow(players)) {
+    players$player_id[!is.na(players$player_id) & !is.na(players$firstname) & !is.na(players$surname) &
+                        nzchar(trimws(players$firstname)) & nzchar(trimws(players$surname))]
+  } else integer()
+  missing <- setdiff(unique(c(player_stats$player_id, participation$player_id)), valid_players)
+  if (length(missing)) {
+    stop("International player identities missing for IDs: ", paste(missing, collapse = ", "), ".", call. = FALSE)
+  }
+  invisible(TRUE)
 }
 
 collect_international_refresh <- function() {
@@ -668,9 +639,10 @@ collect_international_refresh <- function() {
     competition <- competitions[i, , drop = FALSE]
     competition_id <- as.integer(competition$competition_id[[1]])
     competition_name <- as.character(competition$competition_name[[1]])
-    if (is.na(competition_id) || is.na(competition_name) || !nzchar(trimws(competition_name))) {
+    if (is.na(competition_id)) {
       stop("International competition discovery returned an invalid competition row.", call. = FALSE)
     }
+    if (is.na(competition_name) || !nzchar(trimws(competition_name))) competition_name <- NA_character_
     api_log("INFO", sprintf(
       "Competition %d/%d: %s (ID: %s)",
       i, nrow(competitions), competition_name, competition_id
@@ -678,31 +650,51 @@ collect_international_refresh <- function() {
 
     competition_season <- suppressWarnings(as.integer(competition$season[[1]]))
     fixture_cache <- international_cache_file(cache_dir, "fixture", competition_season, competition_id)
-    fixture <- if (nzchar(fixture_cache) && file.exists(fixture_cache) && !force_refresh) {
-      readRDS(fixture_cache)
-    } else {
-      value <- wrap_netball_api_call(
+    fixture_cached <- nzchar(fixture_cache) && file.exists(fixture_cache) && !force_refresh
+    fixture_result <- tryCatch({
+      fixture <- if (fixture_cached) readRDS(fixture_cache) else wrap_netball_api_call(
         netballR::downloadFixture,
         competition_id,
         operation = sprintf("downloadFixture(%s)", competition_id)
       )
-      if (nzchar(fixture_cache)) atomic_save_rds(value, fixture_cache, compress = "xz")
-      value
+      matches <- process_match_data(fixture)
+      if (fixture_cached && any(international_unfinished_status(matches$match_status))) {
+        unlink(fixture_cache)
+        fixture_cached <- FALSE
+        fixture <- wrap_netball_api_call(
+          netballR::downloadFixture, competition_id,
+          operation = sprintf("downloadFixture(%s)", competition_id)
+        )
+        matches <- process_match_data(fixture)
+      }
+      assert_unique_international_rows(matches, "match_id", "international fixture")
+      previous_ids <- unlist(lapply(all_matches, function(rows) rows$match_id), use.names = FALSE)
+      if (any(matches$match_id %in% previous_ids)) {
+        stop("International fixture contains matches already seen in another competition.", call. = FALSE)
+      }
+      list(fixture = fixture, matches = matches)
+    }, error = function(e) {
+      if (fixture_cached) unlink(fixture_cache)
+      stop(e)
+    })
+    fixture <- fixture_result$fixture
+    matches <- fixture_result$matches
+    if (!fixture_cached && nzchar(fixture_cache) && !any(international_unfinished_status(matches$match_status))) {
+      atomic_save_rds(fixture, fixture_cache, compress = "xz")
     }
-    matches <- process_match_data(fixture)
     matches$competition_name <- competition_name
     matches$application_source <- if ("application_source" %in% names(competition)) {
       as.character(competition$application_source[[1]])
     } else {
       NA_character_
     }
-    all_matches[[length(all_matches) + 1L]] <- matches
+    matches$stats_source <- NA_character_
+    matches$player_stats_source <- NA_character_
     all_teams[[length(all_teams) + 1L]] <- extract_teams(matches)
 
     for (j in seq_len(nrow(fixture))) {
       fixture_match <- fixture[j, , drop = FALSE]
-      status <- tolower(trimws(as.character(fixture_match$matchStatus[[1]])))
-      if (status %in% c("scheduled", "pre-match", "prematch", "")) next
+      if (international_unfinished_status(fixture_match$matchStatus[[1]])) next
 
       match_id <- as.integer(fixture_match$matchId[[1]])
       round_number <- as.integer(fixture_match$round[[1]])
@@ -716,10 +708,9 @@ collect_international_refresh <- function() {
       }
 
       payload_cache <- international_cache_file(cache_dir, "match", competition_season, competition_id, match_id)
-      payload <- if (nzchar(payload_cache) && file.exists(payload_cache) && !force_refresh) {
-        readRDS(payload_cache)
-      } else {
-        value <- wrap_netball_api_call(
+      payload_cached <- nzchar(payload_cache) && file.exists(payload_cache) && !force_refresh
+      extracted <- tryCatch({
+        payload <- if (payload_cached) readRDS(payload_cache) else wrap_netball_api_call(
           netballR::downloadMatch,
           as.character(competition_id), round_number, game_number,
           operation = sprintf(
@@ -727,23 +718,52 @@ collect_international_refresh <- function() {
             competition_id, round_number, game_number
           )
         )
-        if (nzchar(payload_cache)) atomic_save_rds(value, payload_cache, compress = "xz")
-        value
-      }
-      if (is.null(payload) || !is.list(payload)) {
-        stop("downloadMatch returned an invalid payload for match ", match_id, ".", call. = FALSE)
-      }
+        if (is.null(payload) || !is.list(payload)) {
+          stop("downloadMatch returned an invalid payload for match ", match_id, ".", call. = FALSE)
+        }
 
-      player_stats <- extract_player_stats_from_payload(payload, match_id, season)
-      participation <- extract_player_participation_from_payload(payload, match_id, season)
-      team_stats <- extract_team_stats_from_payload(payload, match_id, season)
-      players <- extract_player_info_from_payload(payload)
+        payload_status <- payload$matchInfo$matchStatus
+        if (length(payload_status) != 1L || !is.character(payload_status) ||
+            international_unfinished_status(payload_status)) {
+          stop("International match payload status is not complete for match ", match_id, ".", call. = FALSE)
+        }
+        payload_id <- suppressWarnings(as.integer(payload$matchInfo$matchId))
+        payload_squads <- suppressWarnings(as.integer(c(payload$matchInfo$homeSquadId, payload$matchInfo$awaySquadId)))
+        if (length(payload_id) != 1L || is.na(payload_id) || payload_id != match_id ||
+            length(payload_squads) != 2L || anyNA(payload_squads) ||
+            !identical(payload_squads, c(matches$home_squad_id[[j]], matches$away_squad_id[[j]]))) {
+          stop("International match payload does not match fixture ", match_id, ".", call. = FALSE)
+        }
+        list(
+          payload = payload,
+          player_stats = extract_player_stats_from_payload(payload, match_id, season),
+          participation = extract_player_participation_from_payload(payload, match_id, season),
+          team_stats = extract_team_stats_from_payload(payload, match_id, season),
+          players = extract_player_info_from_payload(payload)
+        )
+      }, error = function(e) {
+        if (payload_cached) unlink(payload_cache)
+        stop(e)
+      })
+      player_stats <- extracted$player_stats
+      participation <- extracted$participation
+      team_stats <- extracted$team_stats
+      players <- extracted$players
+      missing_identities <- setdiff(unique(c(player_stats$player_id, participation$player_id)), players$player_id)
+      if (length(missing_identities)) {
+        if (payload_cached) unlink(payload_cache)
+      } else if (!payload_cached && nzchar(payload_cache)) {
+        atomic_save_rds(extracted$payload, payload_cache, compress = "xz")
+      }
+      matches$stats_source[[j]] <- "teamStats"
+      matches$player_stats_source[[j]] <- "playerStats"
 
       if (nrow(player_stats)) all_player_stats[[length(all_player_stats) + 1L]] <- player_stats
       if (nrow(participation)) all_participation[[length(all_participation) + 1L]] <- participation
       if (nrow(team_stats)) all_team_stats[[length(all_team_stats) + 1L]] <- team_stats
       if (nrow(players)) all_players[[length(all_players) + 1L]] <- players
     }
+    all_matches[[length(all_matches) + 1L]] <- matches
   }
 
   matches <- bind_international_rows(all_matches)
@@ -755,6 +775,7 @@ collect_international_refresh <- function() {
 
   if (nrow(teams)) teams <- dplyr::distinct(teams, squad_id, .keep_all = TRUE)
   if (nrow(players)) players <- dplyr::distinct(players, player_id, .keep_all = TRUE)
+  assert_international_player_identities(players, player_stats, participation)
   assert_unique_international_rows(matches, "match_id", "international_matches")
   assert_unique_international_rows(
     player_stats, c("player_id", "match_id", "stat"), "international_player_match_stats"
@@ -796,6 +817,78 @@ write_international_refresh <- function(conn, tables) {
   }
 }
 
+publish_checked_international_refresh <- function(conn, tables) {
+  assert_international_player_identities(
+    tables$international_players, tables$international_player_match_stats,
+    tables$international_player_match_participation
+  )
+  publish_international_refresh(
+    conn, tables,
+    create_schema = function(conn) {
+      create_international_tables(conn)
+      previous_matches <- DBI::dbGetQuery(conn, "SELECT match_id, competition_name FROM international_matches")
+      matches <- tables$international_matches
+      old_names <- previous_matches$competition_name[match(matches$match_id, previous_matches$match_id)]
+      missing_names <- is.na(matches$competition_name) | !nzchar(trimws(matches$competition_name))
+      matches$competition_name[missing_names] <- old_names[missing_names]
+      tables$international_matches <<- matches
+
+      for (table_name in c("international_player_match_stats", "international_team_match_stats")) {
+        entity <- if (table_name == "international_player_match_stats") "player_id" else "squad_id"
+        marker <- if (table_name == "international_team_match_stats") "stats_source" else "player_stats_source"
+        source <- if (table_name == "international_team_match_stats") "teamStats" else "playerStats"
+        columns <- paste0("s.match_id, s.", entity, ", s.stat, m.", marker)
+        old <- DBI::dbGetQuery(conn, paste0(
+          "SELECT ", columns, " FROM ", table_name,
+          " s JOIN international_matches m ON m.match_id = s.match_id"
+        ))
+        new <- tables[[table_name]]
+        missing_matches <- setdiff(unique(old$match_id), unique(new$match_id))
+        if (length(missing_matches)) {
+          stop("International ", table_name, " match coverage would decrease; missing match IDs: ",
+               paste(head(missing_matches, 5L), collapse = ", "), ". Publication aborted.", call. = FALSE)
+        }
+        # The two markers are independent; unmarked legacy keys are not comparable.
+        trusted <- old[!is.na(old[[marker]]) & old[[marker]] == source, c("match_id", entity, "stat"), drop = FALSE]
+        if (nrow(trusted)) {
+          marked_ids <- matches$match_id[!is.na(matches[[marker]]) & matches[[marker]] == source]
+          comparable <- if (nrow(new)) new[new$match_id %in% marked_ids, , drop = FALSE] else trusted[FALSE, , drop = FALSE]
+          missing_stats <- dplyr::anti_join(trusted, comparable, by = c("match_id", entity, "stat"))
+          if (nrow(missing_stats)) {
+            stop("International ", table_name, " trusted stat coverage would decrease (", nrow(missing_stats),
+                 " rows); first missing match ID: ", missing_stats$match_id[[1]], ", stat: ",
+                 missing_stats$stat[[1]], ". Publication aborted.", call. = FALSE)
+          }
+        }
+      }
+
+      old_participation <- DBI::dbGetQuery(conn, paste(
+        "SELECT p.match_id, p.player_id FROM international_player_match_participation p",
+        "JOIN international_matches m ON m.match_id = p.match_id",
+        "WHERE m.player_stats_source = 'playerStats' AND (p.minutes_played > 0 OR p.quarters_played > 0)"
+      ))
+      if (nrow(old_participation)) {
+        new_participation <- tables$international_player_match_participation
+        if (nrow(new_participation)) {
+          positive <- (!is.na(new_participation$minutes_played) & new_participation$minutes_played > 0) |
+            (!is.na(new_participation$quarters_played) & new_participation$quarters_played > 0)
+          marked_ids <- matches$match_id[!is.na(matches$player_stats_source) & matches$player_stats_source == "playerStats"]
+          new_participation <- new_participation[positive & new_participation$match_id %in% marked_ids, , drop = FALSE]
+        } else {
+          new_participation <- old_participation[FALSE, , drop = FALSE]
+        }
+        missing_participation <- dplyr::anti_join(old_participation, new_participation, by = c("match_id", "player_id"))
+        if (nrow(missing_participation)) {
+          stop("International trusted positive participation coverage would decrease (", nrow(missing_participation),
+               " rows); first missing match ID: ", missing_participation$match_id[[1]], ". Publication aborted.", call. = FALSE)
+        }
+      }
+    },
+    write_tables = function(conn, ignored) write_international_refresh(conn, tables)
+  )
+  invisible(tables)
+}
+
 main <- function() {
   require_international_refresh_packages()
   cache_dir <- trimws(Sys.getenv("NETBALL_STATS_INTERNATIONAL_CACHE_DIR", ""))
@@ -812,12 +905,7 @@ main <- function() {
   on.exit(DBI::dbDisconnect(conn), add = TRUE)
 
   tables <- collect_international_refresh()
-  publish_international_refresh(
-    conn,
-    tables,
-    create_schema = create_international_tables,
-    write_tables = write_international_refresh
-  )
+  tables <- publish_checked_international_refresh(conn, tables)
 
   api_log("INFO", sprintf("Published %d international matches", nrow(tables$international_matches)))
   api_log("INFO", sprintf("Published %d international players", nrow(tables$international_players)))

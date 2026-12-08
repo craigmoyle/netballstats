@@ -49,6 +49,39 @@ Client → edge (TLS, `netball-vps`) → `stats-web` (static files, headers, API
 
 Run a job manually with `sudo docker compose --env-file /opt/netball/stats.env -f compose.yaml --profile jobs run --rm --no-deps <service>`.
 
+## Ask the Stats catalogue generations
+
+The API uses a per-process, version-checked catalogue cache. Single-use clarification and builder continuations also live only in that process; they expire after two minutes or on restart or database reconnection. Keep one API worker: multiple workers require shared atomic continuation state before they can safely handle these flows. Archive writers create `public.ask_stats_versions` and `public.ask_stats_version_history` under their existing database owner; the current row has one opaque 256-bit random token per domain. A domestic rebuild, each fixture insert or conflict update, and an international publication update their own token in the same transaction as the archive write. A failed transaction changes neither. The version tables, cache and continuations store no questions or prompts.
+
+**Before deploying an API that uses this cache**, stop both refresh timers, wait for in-flight jobs, and prevent manual archive writes. Initialize the version rows and grant the API role access before switching the API image. Old writers do not advance these tokens; no old writer may run while the new API is serving. For an existing database, use a DBI transaction at PostgreSQL's `READ COMMITTED` isolation level. The following initializes only missing domains, preserving existing tokens. Run from `deploy/vps`; the mount supplies the new helper to the current job image and does not fetch or rebuild the archive:
+
+```sh
+sudo docker compose --env-file /opt/netball/stats.env -f compose.yaml --profile jobs run --rm --no-deps \
+  --volume /opt/netball/netballstats/R/ask_stats_versions.R:/tmp/ask_stats_versions.R:ro \
+  --entrypoint Rscript stats-full-refresh --vanilla -e '
+source("R/database.R"); source("/tmp/ask_stats_versions.R")
+conn <- open_database_connection()
+DBI::dbWithTransaction(conn, {
+  if (!DBI::dbExistsTable(conn, "ask_stats_versions")) advance_ask_stats_version(conn, "domestic")
+  existing <- DBI::dbGetQuery(conn, "SELECT domain FROM ask_stats_versions")$domain
+  for (domain in setdiff(c("domestic", "international"), existing)) advance_ask_stats_version(conn, domain)
+})
+DBI::dbDisconnect(conn)'
+```
+
+As the same table owner, grant the existing API role only the required access (substitute the actual role if different). VPS jobs do not set `NETBALL_STATS_API_DB_USERNAME`, so do not assume the domestic builder's optional grants cover this migration:
+
+```sql
+REVOKE ALL ON public.ask_stats_versions, public.ask_stats_version_history FROM PUBLIC, netballstats_api;
+GRANT SELECT ON public.ask_stats_versions TO netballstats_api;
+```
+
+Check role memberships and default privileges too: inherited grants can override these revocations. Verify `netballstats_api` can select both current rows, cannot select history, and cannot insert, update or delete either table. The owner must retain write access; do not change table ownership. New installations can run the same migration. Until both rows and the grant exist, Ask the Stats returns unavailable rather than serving a stale catalogue. Older API releases do not read these tables. Deploy the new API and both version-aware writer images while jobs remain stopped, then resume the timers.
+
+If either generation table is missing, updated PostgreSQL writers use transaction-scoped advisory lock `(1853056098, 1937143393)` to serialize creation and recheck the tables under `READ COMMITTED`. The lock is database-wide, held until commit or rollback, and reserved for this initialization; operators and other applications should not use it. A wait for this lock is limited to five seconds or a shorter configured lock/statement timeout. On any initialization or generation error, roll back the whole writer transaction; do not catch the error and commit archive changes. On timeout, investigate the holder (`pg_locks` / `pg_stat_activity`) before retrying. This does not bound other database waits or the entire refresh. Once both tables exist, writers do not take this lock; their domain updates remain independent. Existing job-level shared locks still apply, and this lock does not coordinate older writers, manual DDL, restores, migrations, or other operations that do not use it. Keep writers stopped during migration and restore, and investigate incomplete or manually altered generation tables before resuming.
+
+Before restoring an archive backup, stop the API and all writers. Restore the database, rotate **both** domains in one owner transaction using `advance_ask_stats_version()`, and restart the API before serving requests; this clears process-local catalogues and continuations. Keep the history table with backups; do not truncate it. A restore can lose history committed after the backup, so a token alone cannot guarantee non-reuse across that boundary. Apply the same stop, rotate and restart procedure after manual archive edits. Before rolling back to an older writer, stop the new API; do not run the cached API alongside an old writer.
+
 ## Rules
 
 - PostgreSQL is private; Stats uses its own roles. The API role is read-only for archive tables.
