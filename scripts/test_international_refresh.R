@@ -71,6 +71,8 @@ tryCatch(
   }
 )
 if (!failed) stop("Injected database write failure did not propagate.", call. = FALSE)
+stopifnot(!DBI::dbExistsTable(conn, "ask_stats_versions"),
+          !DBI::dbExistsTable(conn, "ask_stats_version_history"))
 
 for (table_name in table_names) {
   values <- DBI::dbGetQuery(conn, sprintf("SELECT value FROM %s", DBI::dbQuoteIdentifier(conn, table_name)))$value
@@ -79,5 +81,32 @@ for (table_name in table_names) {
   }
 }
 
+publish_international_refresh(
+  conn, empty_tables, create_schema = function(conn) NULL,
+  write_tables = function(conn, tables) {
+    for (table_name in table_names) {
+      DBI::dbExecute(conn, sprintf("INSERT INTO %s (value) VALUES ('new')", DBI::dbQuoteIdentifier(conn, table_name)))
+    }
+  }
+)
+version <- DBI::dbGetQuery(conn, "SELECT domain, token FROM ask_stats_versions")
+stopifnot(identical(version$domain, "international"), grepl("^[0-9a-f]{64}$", version$token))
+expect_error(
+  publish_international_refresh(conn, empty_tables, function(conn) NULL, function(conn, tables) {
+    DBI::dbExecute(conn, "INSERT INTO missing_refresh_table VALUES ('failure')")
+  }), "missing_refresh_table"
+)
+stopifnot(identical(version, DBI::dbGetQuery(conn, "SELECT domain, token FROM ask_stats_versions")))
+invisible(DBI::dbExecute(conn, paste(
+  "CREATE TRIGGER reject_version BEFORE INSERT ON ask_stats_version_history",
+  "BEGIN SELECT RAISE(ABORT, 'injected generation failure'); END"
+)))
+expect_error(
+  publish_international_refresh(conn, empty_tables, function(conn) NULL, function(conn, tables) {
+    DBI::dbExecute(conn, "INSERT INTO international_matches (value) VALUES ('should rollback')")
+  }), "injected generation failure"
+)
+stopifnot(identical(version, DBI::dbGetQuery(conn, "SELECT domain, token FROM ask_stats_versions")),
+          identical(DBI::dbGetQuery(conn, "SELECT value FROM international_matches")$value, "new"))
 DBI::dbDisconnect(conn)
 message("International refresh transaction rollback tests passed.")

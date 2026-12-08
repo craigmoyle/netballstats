@@ -20,6 +20,7 @@ script_path <- function() {
 
 repo_root_path <- normalizePath(file.path(dirname(script_path()), ".."), mustWork = FALSE)
 source(file.path(repo_root_path, "R", "database.R"), local = TRUE)
+source(file.path(repo_root_path, "R", "ask_stats_versions.R"), local = TRUE)
 source(file.path(repo_root_path, "R", "bootstrap_fixtures.R"), local = TRUE)
 source(file.path(repo_root_path, "R", "player_reference.R"), local = TRUE)
 source(file.path(repo_root_path, "R", "scoring.R"), local = TRUE)
@@ -333,7 +334,7 @@ prepare_match_tables <- function(entries, competitions) {
       round_number = match_info$roundNumber,
       game_number = match_info$matchNumber,
       match_type = match_info$matchType %||% NA_character_,
-      match_status = match_info$matchStatus %||% NA_character_,
+      match_status = tolower(trimws(match_info$matchStatus %||% NA_character_)),
       venue_id = match_info$venueId %||% NA_integer_,
       venue_code = match_info$venueCode %||% NA_character_,
       venue_name = match_info$venueName %||% NA_character_,
@@ -593,7 +594,7 @@ configure_postgres_api_user <- function(conn) {
   DBI::dbExecute(conn, paste0("GRANT CONNECT ON DATABASE ", quoted_database, " TO ", quoted_username))
   DBI::dbExecute(conn, paste0("GRANT USAGE ON SCHEMA public TO ", quoted_username))
 
-  for (table_name in c("competitions", "matches", "teams", "players", "player_aliases", "team_period_stats", "player_period_stats", "player_match_stats", "player_match_positions", "player_match_participation", "team_match_stats", "home_venue_impact_rows", "home_venue_breakdown_rows", "score_flow_events", "match_period_durations", "match_lead_state", "match_scoreflow_summary", "player_reference", "player_season_demographics", "league_composition_summary", "league_composition_debut_bands", "metadata")) {
+  for (table_name in c("competitions", "matches", "teams", "players", "player_aliases", "team_period_stats", "player_period_stats", "player_match_stats", "player_match_positions", "player_match_participation", "team_match_stats", "home_venue_impact_rows", "home_venue_breakdown_rows", "score_flow_events", "match_period_durations", "match_lead_state", "match_scoreflow_summary", "player_reference", "player_season_demographics", "league_composition_summary", "league_composition_debut_bands", "metadata", "ask_stats_versions")) {
     quoted_table <- DBI::dbQuoteIdentifier(conn, DBI::Id(schema = "public", table = table_name))
     DBI::dbExecute(conn, paste0("GRANT SELECT ON TABLE ", quoted_table, " TO ", quoted_username))
   }
@@ -1451,6 +1452,7 @@ write_database <- function(tables, build_mode) {
       "  )"
     ))
 
+    advance_ask_stats_version(conn, "domestic")
     configure_postgres_api_user(conn)
 
     # Analyse only our tables (system catalogs require superuser; skip them).
@@ -1558,7 +1560,8 @@ if (!sample_mode) {
               venue_id <- if (!is.null(m$venueId)) as.integer(m$venueId) else NA_integer_
               match_id <- if (!is.null(m$matchId)) as.integer(m$matchId) else NA_integer_
 
-              DBI::dbExecute(conn, "
+              DBI::dbWithTransaction(conn, {
+                DBI::dbExecute(conn, "
                 INSERT INTO matches (
                   match_id, season, competition_phase, competition_id, round_number, game_number,
                   match_type, match_status, venue_id, local_start_time, utc_start_time, venue_name,
@@ -1581,7 +1584,7 @@ if (!sample_mode) {
                   home_squad_name = EXCLUDED.home_squad_name,
                   away_squad_id = EXCLUDED.away_squad_id,
                   away_squad_name = EXCLUDED.away_squad_name
-              ", list(
+              ", params = list(
                 match_id,
                 current_season,
                 competition_phase,
@@ -1589,7 +1592,7 @@ if (!sample_mode) {
                 round_number,
                 game_number,
                 m$matchType %||% NA_character_,
-                m$matchStatus %||% NA_character_,
+                tolower(trimws(m$matchStatus %||% NA_character_)),
                 venue_id,
                 m$localStartTime,
                 m$utcStartTime,
@@ -1599,7 +1602,9 @@ if (!sample_mode) {
                 away_squad_id,
                 away_name,
                 NA_integer_, NA_integer_
-              ))
+                ))
+                advance_ask_stats_version(conn, "domestic")
+              })
               inserts_done <- inserts_done + 1
             }, error = function(e) {
               warning(sprintf("Failed to insert fixture %s: %s", m$matchId, conditionMessage(e)))

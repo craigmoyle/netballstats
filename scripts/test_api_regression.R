@@ -552,7 +552,7 @@ helpers_env$query_rows <- function(conn, query, params = list()) {
     list(list(query = normalized_query, params = params))
   )
 
-  if (grepl("COUNT\\(DISTINCT round_number\\) AS games", normalized_query)) {
+  if (grepl("COUNT\\(DISTINCT match_id\\) AS games", normalized_query)) {
     return(data.frame(
       total = 11,
       games = 2L,
@@ -2402,8 +2402,9 @@ no_shape_post <- request_json_post(
   list(builder_source = TRUE),
   expected_status = 400L
 )
-assert_true(identical(scalar_value(no_shape_post$status), 'error'),
-  'Expected missing shape to return error')
+assert_true(identical(scalar_value(no_shape_post$status), 'error') &&
+            identical(scalar_value(no_shape_post$code), 'VALIDATION_ERROR'),
+  'Expected missing shape to return a validation error')
 assert_contains(scalar_value(no_shape_post$error), 'Shape is required',
   'Expected error message about shape')
 check_step('/query POST: builder_source=true with missing shape returns error')
@@ -2412,24 +2413,23 @@ cat("Checking /query POST builder_source=true with valid comparison...\n")
 comparison_post <- request_json_post(base_url, '/query', list(
   builder_source = TRUE,
   shape = 'comparison',
-  subjects = c('Collingwood', 'Melbourne'),
+  subjects = c('Melbourne Vixens', 'Queensland Firebirds'),
   stat = 'goals',
   seasons = c(2024)
 ))
-assert_true(!is.null(comparison_post$status),
-  'Expected comparison builder to return status')
-# Status could be error or success depending on data; main thing is it routes to builder
+assert_true(identical(scalar_value(comparison_post$status), 'supported') && length(comparison_post$results) == 2L,
+  'Expected comparison builder to return two supported results')
 check_step('/query POST: builder_source=true routes to comparison builder')
 
 cat("Checking /query POST builder_source=true with valid trend...\n")
 trend_post <- request_json_post(base_url, '/query', list(
   builder_source = TRUE,
   shape = 'trend',
-  subject = 'Collingwood',
+  subject = 'Melbourne Vixens',
   stat = 'goals'
 ))
-assert_true(!is.null(trend_post$status),
-  'Expected trend builder to return status')
+assert_true(identical(scalar_value(trend_post$status), 'supported') && length(trend_post$results) > 0L,
+  'Expected trend builder to return supported season results')
 check_step('/query POST: builder_source=true routes to trend builder')
 
 cat("Checking /query POST builder_source=true with valid record...\n")
@@ -2474,13 +2474,14 @@ cat("Checking /query POST comparison with empty subjects array...\n")
 empty_subjects <- request_json_post(base_url, '/query', list(
   builder_source = TRUE,
   shape = 'comparison',
-  subjects = c(),
+  subjects = list(),
   stat = 'goals',
   seasons = c(2024)
 ), expected_status = 400L)
-assert_true(identical(scalar_value(empty_subjects$status), 'error'),
-  'Expected empty subjects to return error, not crash')
-assert_contains(scalar_value(empty_subjects$error), 'Comparison requires',
+assert_true(identical(scalar_value(empty_subjects$status), 'error') &&
+            identical(scalar_value(empty_subjects$code), 'VALIDATION_ERROR'),
+  'Expected empty subjects to return a validation error, not crash')
+assert_contains(scalar_value(empty_subjects$error), 'Comparison needs two subjects, one stat, and one season',
   'Expected error message about comparison requirements')
 check_step('/query POST: comparison with empty subjects returns error safely')
 
@@ -2490,12 +2491,15 @@ empty_seasons <- request_json_post(base_url, '/query', list(
   shape = 'comparison',
   subjects = c('Collingwood', 'Melbourne'),
   stat = 'goals',
-  seasons = c()
+  seasons = list()
 ), expected_status = 400L)
+assert_true(identical(scalar_value(empty_seasons$status), 'error') &&
+            identical(scalar_value(empty_seasons$code), 'VALIDATION_ERROR'),
+  'Expected empty seasons to return a validation error')
 assert_contains(
   scalar_value(empty_seasons$error),
-  'Invalid request parameters',
-  'Expected empty seasons array to fail request validation'
+  'Comparison needs two subjects, one stat, and one season',
+  'Expected empty seasons array to fail comparison validation'
 )
 check_step('/query POST: comparison with empty seasons returns 400 safely')
 
@@ -2503,13 +2507,12 @@ cat("Checking /query POST trend with empty seasons array...\n")
 trend_empty_seasons <- request_json_post(base_url, '/query', list(
   builder_source = TRUE,
   shape = 'trend',
-  subject = 'Collingwood',
+  subject = 'Melbourne Vixens',
   stat = 'goals',
-  seasons = c()
+  seasons = list()
 ), expected_status = 200L)
-assert_true(!is.null(trend_empty_seasons$status),
-  'Expected trend with empty seasons to handle gracefully (NULL passed)')
-# Trend allows NULL seasons, so this should succeed or give builder error, not crash
+assert_true(identical(scalar_value(trend_empty_seasons$status), 'supported') && length(trend_empty_seasons$results) > 0L,
+  'Expected trend with empty seasons to return available season results')
 check_step('/query POST: trend with empty seasons handles gracefully')
 
 cat("Checking /query POST record with empty seasons array...\n")
@@ -2517,7 +2520,7 @@ record_empty_seasons <- request_json_post(base_url, '/query', list(
   builder_source = TRUE,
   shape = 'record',
   stat = 'goals',
-  seasons = c()
+  seasons = list()
 ), expected_status = 200L)
 assert_true(!is.null(record_empty_seasons$status),
   'Expected record with empty seasons to handle gracefully (NULL passed)')
@@ -2554,12 +2557,12 @@ cat("  → Testing basic comparison: 2 teams, 1 stat, 1 season\n")
 comp_basic <- request_json_post(base_url, '/query', list(
   builder_source = TRUE,
   shape = 'comparison',
-  subjects = c('Collingwood', 'Melbourne'),
+  subjects = c('Melbourne Vixens', 'Queensland Firebirds'),
   stat = 'goals',
   seasons = c(default_season)
 ), expected_status = 200L)
 
-assert_true(!is.null(comp_basic$status), 'Comparison should return status')
+assert_true(identical(scalar_value(comp_basic$status), 'supported'), 'Comparison should be supported')
 assert_true(!is.null(comp_basic$results) || !is.null(comp_basic$error), 
   'Comparison should return results or error')
 # Verify results structure when results are present
@@ -2600,7 +2603,7 @@ comp_many_subjects <- request_json_post(base_url, '/query', list(
   subjects = c('Collingwood', 'Melbourne', 'Essendon'),
   stat = 'goals',
   seasons = c(default_season)
-), expected_status = 200L)
+), expected_status = 400L)
 
 assert_true(!is.null(comp_many_subjects$status), '3+ subject comparison should return status')
 assert_true(identical(as.character(scalar_value(comp_many_subjects$status)), 'error'),
@@ -2686,9 +2689,11 @@ comb_invalid_op <- request_json_post(base_url, '/query', list(
   filters = list(list(stat = 'goals', operator = '>=', threshold = 50)),
   logical_operator = 'INVALID_OP',
   seasons = c(default_season)
-), expected_status = 200L)
+), expected_status = 400L)
 
-assert_true(!is.null(comb_invalid_op$status), 'Invalid operator should return status')
+assert_true(identical(scalar_value(comb_invalid_op$status), 'error') &&
+            identical(scalar_value(comb_invalid_op$code), 'VALIDATION_ERROR'),
+  'Invalid operator should return a validation error')
 check_step('Edge case: Invalid logical operator handled gracefully')
 
 # ============================================================================
@@ -2700,37 +2705,38 @@ cat("  → Testing basic trend: 1 subject, 1 stat, 3+ seasons\n")
 trend_basic <- request_json_post(base_url, '/query', list(
   builder_source = TRUE,
   shape = 'trend',
-  subject = 'Collingwood',
+  subject = 'Melbourne Vixens',
   stat = 'goals',
   seasons = c(default_season - 2, default_season - 1, default_season)
 ), expected_status = 200L)
 
-assert_true(!is.null(trend_basic$status), 'Trend should return status')
-# May return error if data not available, but should handle gracefully
+assert_true(identical(scalar_value(trend_basic$status), 'supported') && length(trend_basic$results) == 3L,
+  'Trend should return results for the three requested seasons')
 check_step('Basic trend query: 1 team, 1 stat, 3+ seasons')
 
 cat("  → Testing edge case: No seasons specified (should use available)\n")
 trend_no_seasons <- request_json_post(base_url, '/query', list(
   builder_source = TRUE,
   shape = 'trend',
-  subject = 'Collingwood',
+  subject = 'Melbourne Vixens',
   stat = 'goals'
 ), expected_status = 200L)
 
-assert_true(!is.null(trend_no_seasons$status), 'Trend without seasons should return status')
+assert_true(identical(scalar_value(trend_no_seasons$status), 'supported') && length(trend_no_seasons$results) > 0L,
+  'Trend without seasons should return available season results')
 check_step('Trend query: NULL seasons (uses all available)')
 
 cat("  → Testing edge case: Only 1-2 seasons (may not be valid trend)\n")
 trend_few_seasons <- request_json_post(base_url, '/query', list(
   builder_source = TRUE,
   shape = 'trend',
-  subject = 'Collingwood',
+  subject = 'Melbourne Vixens',
   stat = 'goals',
   seasons = c(default_season)
 ), expected_status = 200L)
 
-assert_true(!is.null(trend_few_seasons$status), 'Trend with 1 season should return status')
-# Should either return error (trend needs 3+) or a warning, but not crash
+assert_true(identical(scalar_value(trend_few_seasons$status), 'supported') && length(trend_few_seasons$results) == 1L,
+  'Trend with one season should return that season')
 check_step('Edge case: Trend with <3 seasons handled gracefully')
 
 # ============================================================================
@@ -2901,12 +2907,13 @@ cat("  → Testing builder_source=true routes to comparison builder\n")
 api_builder_comp <- request_json_post(base_url, '/query', list(
   builder_source = TRUE,
   shape = 'comparison',
-  subjects = c('Collingwood', 'Melbourne'),
+  subjects = c('Melbourne Vixens', 'Queensland Firebirds'),
   stat = 'goals',
   seasons = c(default_season)
 ), expected_status = 200L)
 
-assert_true(!is.null(api_builder_comp$status), 'builder_source=true should return status')
+assert_true(identical(scalar_value(api_builder_comp$status), 'supported') && length(api_builder_comp$results) == 2L,
+  'builder_source=true should return two comparison results')
 check_step('API: builder_source flag routes to builders correctly')
 
 cat("  → Testing builder_source=false uses parser\n")
@@ -2976,12 +2983,12 @@ for (i in 1:5) {
   seq_result <- request_json_post(base_url, '/query', list(
     builder_source = TRUE,
     shape = if (i %% 2 == 0) 'comparison' else 'record',
-    subjects = if (i %% 2 == 0) c('Collingwood', 'Melbourne') else NULL,
+    subjects = if (i %% 2 == 0) c('Melbourne Vixens', 'Queensland Firebirds') else NULL,
     stat = 'goals',
     seasons = c(default_season)
   ), expected_status = 200L)
-  assert_true(!is.null(seq_result$status), 
-    sprintf('Sequential call %d should return status', i))
+  assert_true(identical(scalar_value(seq_result$status), 'supported'),
+    sprintf('Sequential call %d should be supported', i))
 }
 check_step('Integration: 5 rapid sequential builder calls succeed')
 
@@ -2990,7 +2997,7 @@ mixed_results <- list()
 mixed_results[[1]] <- request_json_post(base_url, '/query', list(
   builder_source = TRUE,
   shape = 'comparison',
-  subjects = c('Collingwood', 'Melbourne'),
+  subjects = c('Melbourne Vixens', 'Queensland Firebirds'),
   stat = 'goals',
   seasons = c(default_season)
 ), expected_status = 200L)

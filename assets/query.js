@@ -1,8 +1,10 @@
 const config = window.NETBALL_STATS_CONFIG || {};
 const API_BASE_URL = (config.apiBaseUrl || "/api").replace(/\/$/, "");
 const {
+  addEditableHandoff,
+  createAskContinuation,
+  postJson,
   fetchJson,
-  postJson = (path, body) => fetchJson(path, body),
   buildSurfaceCitationText,
   bindSurfaceCitationCopy,
   clearEmptyTableState = () => {},
@@ -29,6 +31,10 @@ const QUERY_LOADING_MESSAGES = [
 ];
 const QUERY_STATUS_LABELS = {
   count: "Count",
+  threshold_count: "Match count",
+  match_record: "Match record",
+  leaderboard: "Leaderboard",
+  team_wins: "Team wins",
   highest: "Highest",
   lowest: "Lowest",
   list: "List",
@@ -166,6 +172,10 @@ const submitButtonDefaultLabel = elements.submitButton?.textContent || "Run ques
 // Builder modal elements
 const BUILDER_STEP_COUNT = 4;
 const BUILDER_COMMON_STATS = ["points", "goalAssists", "feeds", "gain", "intercepts", "generalPlayTurnovers"];
+// Keep in sync with the standalone typed-draft allowlist in R/ask_stats_builder.R.
+const BUILDER_PLAYER_STATS = ["points", "goals", "netPoints", "goalAssists", "feeds", "gain", "deflections", "intercepts", "generalPlayTurnovers", "penalties"];
+const BUILDER_UNAVAILABLE_SEASON = "That season is not available in the archive.";
+const BUILDER_UNAVAILABLE_STAT = "That stat is not available in the archive.";
 const BUILDER_SUGGESTED_PLAYERS = [
   "Grace Nweke",
   "Liz Watson",
@@ -209,6 +219,8 @@ const builderElements = {
   // Stat selection
   statSearch: document.getElementById("builder-stat-search"),
   statList: document.getElementById("builder-stat-list"),
+  aggregation: document.getElementById("builder-aggregation"),
+  aggregationFields: document.getElementById("builder-aggregation-fields"),
 
   // Filters
   filterOpponent: document.getElementById("builder-filter-opponent"),
@@ -223,6 +235,12 @@ const builderElements = {
   seasonTo: document.getElementById("builder-season-to")
 };
 
+let activeBuilderHandoff = null;
+let inputGeneration = 0;
+let builderGeneration = 0;
+let builderSession = 0;
+let builderRunning = false;
+
 // Builder state
 let builderState = {
   currentStep: 1,
@@ -235,6 +253,8 @@ let builderState = {
   seasonRange: null,
   availableSeasons: [],
   availableSubjects: [],
+  availablePlayers: [],
+  availablePlayerStats: [],
   availableTeams: []
 };
 
@@ -295,7 +315,97 @@ function openBuilderModal(prefill) {
   window.dispatchEvent(event);
 }
 
+function correctedSeasonQuestion(original, reply) {
+  const years = original.match(/\b[12]\d{3}\b/g) || [];
+  // shortcut: ambiguous or complex season wording requires editing the original; use structured season spans if the API provides them.
+  const season = original.match(/\b(?:in|during|for|from|since)\s+(?:the\s+)?[12]\d{3}\b(?=\s*(?:$|[?!.;,]|season\b|against\b|for\b|with\b|at\b|by\b|when\b|onwards?\b))|\bseason\s+[12]\d{3}\b|\b[12]\d{3}(?=\s+season\b)/i);
+  const correction = reply.match(/^(?:(?:in|for|during)\s+)?(?:the\s+)?(?:season\s+)?([12]\d{3})(?:\s+season)?[.!?]?$/i);
+  if (years.length !== 1 || !season || !correction) return null;
+  return original.replace(/\b[12]\d{3}\b/, correction[1]);
+}
+
+function isEntityCorrection(missing) {
+  return missing.some((item) => ["entity", "opponent", "competition", "comparison_entity", "comparison_entity_or_period"].includes(item));
+}
+
+function correctedEntityQuestion(original, target, reply) {
+  // shortcut: the API provides no entity spans; require an explicit unique target until it does.
+  if (!target || !reply) return null;
+  const pattern = new RegExp(target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
+  if (pattern.test(reply)) return null;
+  pattern.lastIndex = 0;
+  const match = pattern.exec(original);
+  if (!match) return null;
+  pattern.lastIndex = match.index + 1;
+  if (pattern.exec(original)) return null;
+  const before = original.slice(0, match.index);
+  const after = original.slice(match.index + match[0].length);
+  if (/[\p{L}\p{N}_'’\-]$/u.test(before) || /^[\p{L}\p{N}_\-]/u.test(after) || /^['’](?!s\b)/i.test(after)) return null;
+  const revised = before + reply + after;
+  return revised === original ? null : revised;
+}
+
+function unsupportedMessage(reason) {
+  if (reason === "prediction_not_in_archive" || reason === "future_fixture_prediction_not_in_archive") {
+    return "The archive records past matches; it cannot predict future results.";
+  }
+  if (reason === "not_evidence_backed_by_archive") {
+    return "The archive cannot answer that question from match evidence.";
+  }
+  if (reason === "question_too_long") return "The question must be 500 characters or fewer.";
+  return "That question cannot be answered from this archive.";
+}
+
+function showClarificationForm(reply = "", target = "") {
+  if (!elements.errorBannerActions) return;
+  const form = document.createElement("form");
+  form.className = "field";
+  const label = document.createElement("label");
+  label.htmlFor = "query-clarification";
+  const seasonCorrection = pendingClarification.missing.includes("season_not_in_archive");
+  const entityCorrection = isEntityCorrection(pendingClarification.missing);
+  label.textContent = !seasonCorrection && !entityCorrection && pendingClarification.question.length >= 499
+    ? "Shorten the original question before answering the follow-up."
+    : "Your answer to the follow-up";
+  const input = document.createElement("input");
+  input.id = label.htmlFor;
+  input.type = "text";
+  input.maxLength = seasonCorrection || entityCorrection ? 500 : Math.max(0, 499 - pendingClarification.question.length);
+  input.value = reply;
+  form.append(label, input);
+  let targetInput;
+  if (entityCorrection) {
+    const targetLabel = document.createElement("label");
+    targetLabel.htmlFor = "query-clarification-target";
+    targetLabel.textContent = "Name to replace, exactly as written in the question (or edit the original question)";
+    targetInput = document.createElement("input");
+    targetInput.id = targetLabel.htmlFor;
+    targetInput.type = "text";
+    targetInput.maxLength = 500;
+    targetInput.value = target;
+    form.append(targetLabel, targetInput);
+  }
+  const button = document.createElement("button");
+  button.type = "submit";
+  button.className = "button button--primary";
+  button.textContent = "Continue";
+  form.appendChild(button);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const reply = input.value.trim();
+    if (!reply) {
+      showStatus("Add the missing detail first.", "error");
+      input.focus();
+      return;
+    }
+    await runQuestion(reply, "clarification", true, targetInput?.value.trim() || "");
+  });
+  elements.errorBannerActions.appendChild(form);
+  input.focus();
+}
+
 function rephraseSuggestion(suggestion) {
+  pendingClarification = null;
   applyQuestionText(suggestion, { focus: true });
   void runQuestion(suggestion, "suggestion");
 }
@@ -386,14 +496,28 @@ function normalizeQuerySubjectType(subjectType = "player") {
   return subjectType === "team" || subjectType === "teams" ? "team" : "player";
 }
 
-function setTableSchema(subjectType = "player") {
+let aggregateSection = null;
+
+function setTableSchema(subjectType = "player", result = null) {
+  aggregateSection?.remove();
+  aggregateSection = null;
+  const matchLabel = elements.summaryMatchCount?.parentElement?.querySelector(".query-pulse__label");
+  if (matchLabel) matchLabel.textContent = "Matches found";
   const schema = TABLE_SCHEMAS[subjectType] || TABLE_SCHEMAS[normalizeQuerySubjectType(subjectType)] || TABLE_SCHEMAS.player;
+  const columns = [...schema.columns];
+  if (result) {
+    const conditions = result.parsed?.conditions || [];
+    if (conditions.length) columns.splice(columns.indexOf("Stat total"), 1, ...conditions.map((condition) => formatStatLabel(condition.measure)));
+    else if (result.parsed?.stat && columns.includes("Stat total")) columns[columns.indexOf("Stat total")] = formatStatLabel(result.parsed.stat);
+    if (result.rows?.some((row) => row.team_score != null || row.opponent_score != null)) columns.push("Team score", "Opponent score");
+    columns.push("Match ID");
+  }
   if (elements.queryTableCaption) {
     elements.queryTableCaption.textContent = schema.caption;
   }
   if (elements.queryTableHead) {
     const row = document.createElement("tr");
-    schema.columns.forEach((label) => {
+    columns.forEach((label) => {
       const th = document.createElement("th");
       th.scope = "col";
       th.textContent = label;
@@ -429,6 +553,10 @@ function setSummaryCards(questionType = "--", matchCount = "--", stat = "--", st
   elements.summaryMatchCount.textContent = matchCount;
   elements.summaryStat.textContent = stat;
   elements.summaryStatus.textContent = status;
+  [elements.summaryQuestionType, elements.summaryMatchCount, elements.summaryStat, elements.summaryStatus].forEach((value) => {
+    value.style.minWidth = "0";
+    value.style.overflowWrap = "anywhere";
+  });
 }
 
 function renderQueryState({ title, description, items = [], extraParagraphs = [] }) {
@@ -516,7 +644,7 @@ function updateQuestionComposerState(value = "") {
     elements.questionCharacterCount.textContent = `${value.length} / 220 characters`;
   }
 
-  elements.clearQuestion.disabled = trimmed.length === 0;
+  elements.clearQuestion.disabled = trimmed.length === 0 && !pendingClarification;
 
   exampleButtons.forEach((button) => {
     const isActive = button.getAttribute("data-example") === value;
@@ -537,6 +665,7 @@ function updateQuestionComposerState(value = "") {
 }
 
 function applyQuestionText(question, { focus = true } = {}) {
+  inputGeneration += 1;
   elements.questionInput.value = question;
   updateQuestionComposerState(question);
   if (focus) {
@@ -601,13 +730,19 @@ function renderInterpretation(parsed = {}) {
     ["Subject type", subjectType === "team" ? "Team" : "Player"],
     ["Stat", statValue],
     ["Filter", parsed.filter_label
-      || (parsed.comparison_label && parsed.threshold !== undefined && parsed.threshold !== null
-        ? `${parsed.comparison_label} ${formatNumber(parsed.threshold)}`
+      || (Array.isArray(parsed.conditions) && parsed.conditions.length ? parsed.conditions.map((condition) => `${formatStatLabel(condition.measure)} ${condition.comparator} ${formatNumber(condition.threshold)}`).join(` ${parsed.logic || "AND"} `) : "")
+      || ((parsed.comparison_label || parsed.comparison) && parsed.threshold !== undefined && parsed.threshold !== null
+        ? `${parsed.comparison_label || parsed.comparison} ${formatNumber(parsed.threshold)}`
         : "None")],
+    ["Ranking", parsed.ranking || "--"],
+    ["Team filter", parsed.team_filter || "Any"],
     ["Opponent", parsed.opponent_name || "Any"],
     ["Season", seasonValue]
   ];
 
+  if (parsed.intent_type === "comparison" && ["total", "average"].includes(parsed.aggregation)) {
+    cards.push(["Compare by", parsed.aggregation === "average" ? "Average per match" : "Total"]);
+  }
   cards.forEach(([label, value]) => {
     elements.interpretationGrid.appendChild(createInterpretationCard(label, `${value}`));
   });
@@ -625,12 +760,22 @@ function normalizeLegacySupportedResult(result) {
   const summary = result.summary || {};
   const parsed = result.parsed || {};
   const subjectType = normalizeQuerySubjectType(parsed.subject_type);
-  const rows = Array.isArray(result.rows) ? result.rows : [];
-  const matchCount = summary.match_count ?? rows.length;
+  const allRows = Array.isArray(result.rows) ? result.rows : [];
+  const rows = allRows.slice(0, 20);
+  const matchCount = summary.match_count ?? allRows.length;
+  const evidenceCount = summary.performance_count ?? matchCount;
+  const seasonal = Array.isArray(result.seasonal_results);
+  const evidenceUnit = seasonal ? "subject-match record" : "matching performance";
+  const scopeMeta = [
+    Array.isArray(result.scope?.seasons) && result.scope.seasons.length
+      ? `Seasons used: ${result.scope.seasons.join(", ")}`
+      : (result.scope?.season_range ? `Season range: ${result.scope.season_range}` : ""),
+    result.scope?.coverage || ""
+  ].filter(Boolean).join(" · ");
 
   return {
     answer: result.answer || "No answer.",
-    answerMeta: "Transparent answer with the matching evidence table below.",
+    answerMeta: scopeMeta || "Transparent answer with the matching evidence table below.",
     summary: {
       questionType: QUERY_STATUS_LABELS[summary.question_type] || "--",
       matchCount: formatNumber(matchCount),
@@ -641,8 +786,8 @@ function normalizeLegacySupportedResult(result) {
     tableKind: subjectType,
     rows,
     tableMeta: rows.length
-      ? `Showing ${rows.length} row${rows.length === 1 ? "" : "s"} from ${formatNumber(matchCount)} matching performance${matchCount === 1 ? "" : "s"}.`
-      : "No matching records."
+      ? `Showing ${rows.length} of ${formatNumber(evidenceCount)} ${evidenceUnit}${evidenceCount === 1 ? "" : "s"}.${summary.evidence_truncated || evidenceCount > rows.length || allRows.length > rows.length ? " Evidence truncated." : ""}`
+      : (evidenceCount > 0 ? `Matching performances found, but evidence rows are unavailable.${summary.evidence_truncated ? " Evidence truncated." : ""}` : "No matching records.")
   };
 }
 
@@ -836,6 +981,8 @@ function normalizeSupportedResult(result) {
     return null;
   }
 
+  if (result.action === "answer" || result.parsed) return normalizeLegacySupportedResult(result);
+
   switch (result.intent_type) {
     case "trend":
       return normalizeTrendResult(result);
@@ -850,7 +997,7 @@ function normalizeSupportedResult(result) {
   }
 }
 
-function renderRows(rows, subjectType = "player") {
+function renderRows(rows, subjectType = "player", result = null) {
   if (!Array.isArray(rows) || !rows.length) {
     clearTable("No matching records found.");
     return;
@@ -899,7 +1046,7 @@ function renderRows(rows, subjectType = "player") {
     } else if (normalizedSubjectType === "team") {
       cells = [
         entry.squad_name || entry.team_name || "Unknown team",
-        entry.opponent || "--",
+        entry.opponent || entry.opponent_name || "--",
         entry.season != null ? String(entry.season) : "--",
         formatNumber(entry.round_number),
         formatNumber(entry.total_value),
@@ -919,13 +1066,35 @@ function renderRows(rows, subjectType = "player") {
 
       cells = [
         playerCell,
-        entry.squad_name || "--",
-        entry.opponent || "--",
+        entry.squad_name || entry.team_name || "--",
+        entry.opponent || entry.opponent_name || "--",
         entry.season != null ? String(entry.season) : "--",
         formatNumber(entry.round_number),
         formatNumber(entry.total_value),
         formatDate(entry.local_start_time, { includeTime: true })
       ];
+    }
+
+    if (result) {
+      const conditions = result.parsed?.conditions || [];
+      if (conditions.length) {
+        const valueIndex = normalizedSubjectType === "team" ? 4 : 5;
+        cells.splice(valueIndex, 1, ...conditions.map((condition) => formatNumber(entry[condition.measure])));
+      }
+      if (result.rows?.some((item) => item.team_score != null || item.opponent_score != null)) {
+        cells.push(formatNumber(entry.team_score), formatNumber(entry.opponent_score));
+      }
+      cells.push(entry.match_id != null ? String(entry.match_id) : "--");
+      const roundIndex = normalizedSubjectType === "team" ? 3 : 4;
+      if (Number.isInteger(Number(entry.season)) && Number(entry.season) > 0 && Number.isInteger(Number(entry.round_number)) && Number(entry.round_number) > 0) {
+        const roundCell = document.createElement("td");
+        const link = document.createElement("a");
+        link.className = "table-link";
+        link.href = `/round/?season=${encodeURIComponent(entry.season)}&round=${encodeURIComponent(entry.round_number)}`;
+        link.textContent = formatNumber(entry.round_number);
+        roundCell.appendChild(link);
+        cells[roundIndex] = roundCell;
+      }
     }
 
     cells.forEach((cell) => {
@@ -944,15 +1113,69 @@ function renderRows(rows, subjectType = "player") {
   syncResponsiveTable(elements.queryRowsBody.closest("table"));
 }
 
+function renderAggregateResults(result) {
+  const seasonal = Array.isArray(result.seasonal_results);
+  const allRows = seasonal ? result.seasonal_results : result.results;
+  if (!Array.isArray(allRows) || !allRows.length) return;
+  const rows = seasonal ? allRows : allRows.slice(0, 20);
+  const isTeam = normalizeQuerySubjectType(result.parsed?.subject_type) === "team";
+  const section = document.createElement("div");
+  const meta = document.createElement("p");
+  meta.className = "table-meta";
+  if (seasonal) {
+    meta.textContent = "Recorded totals and averages by subject and season. Missing data is not zero; shared fixtures can appear for multiple subjects.";
+  } else {
+    const count = result.summary?.result_count ?? allRows.length;
+    meta.textContent = `Showing ${rows.length} of ${formatNumber(count)} ranked subjects.${result.summary?.results_truncated || count > rows.length || allRows.length > rows.length ? " Results truncated." : ""}`;
+  }
+  section.appendChild(meta);
+  const wrapper = document.createElement("div");
+  wrapper.className = "table-wrapper";
+  const table = document.createElement("table");
+  table.className = "query-table stack-table";
+  const caption = document.createElement("caption");
+  caption.textContent = seasonal ? "Seasonal results" : "Leaderboard results";
+  const thead = document.createElement("thead");
+  const head = document.createElement("tr");
+  (seasonal ? ["Subject", "Season", "Total", "Recorded matches", "Average per match"] : ["Position", isTeam ? "Team" : "Player", "Total", "Recorded matches"]).forEach((label) => {
+    const th = document.createElement("th"); th.scope = "col"; th.textContent = label; head.appendChild(th);
+  });
+  thead.appendChild(head);
+  const tbody = document.createElement("tbody");
+  rows.forEach((entry, index) => {
+    const tr = document.createElement("tr");
+    const name = seasonal ? entry.entity_name : (entry.player_name || entry.squad_name);
+    const id = seasonal ? entry.entity_id : entry.player_id;
+    const subject = document.createElement("td");
+    if (!isTeam && id != null) {
+      const link = document.createElement("a"); link.className = "table-link"; link.href = playerProfileUrl(id); link.textContent = name || "--"; subject.appendChild(link);
+    } else subject.textContent = name || "--";
+    const values = seasonal ? [subject, entry.season, formatNumber(entry.total_value), formatNumber(entry.matches_played), formatNumber(entry.average_per_match)] : [entry.result_rank ?? index + 1, subject, formatNumber(entry.total_value), formatNumber(entry.matches_played)];
+    values.forEach((value) => {
+      if (value instanceof HTMLElement) tr.appendChild(value);
+      else { const td = document.createElement("td"); td.textContent = value == null ? "--" : String(value); tr.appendChild(td); }
+    });
+    tbody.appendChild(tr);
+  });
+  table.append(caption, thead, tbody);
+  wrapper.appendChild(table); section.appendChild(wrapper);
+  elements.queryTable.parentElement?.parentElement?.appendChild(section);
+  aggregateSection = section;
+  syncResponsiveTable(table);
+}
+
 function renderUnsupported(result) {
-  const reason = result.reason || "That wording is not supported yet.";
+  const outsideArchive = result.action === "unsupported";
+  const reason = outsideArchive ? unsupportedMessage(result.reason) : (result.reason || "That wording is not supported yet.");
   setTableSchema("player");
   setSummaryCards("--", "--", "--", result.status === "ambiguous" ? "Ambiguous" : "Unsupported");
   if (elements.queryPulseSection) {
     elements.queryPulseSection.hidden = false;
   }
   elements.answerHeadline.textContent = reason;
-  elements.answerMeta.textContent = "Try one of the working shapes below, or open the builder to assemble it piece by piece.";
+  elements.answerMeta.textContent = outsideArchive
+    ? "Try a question about recorded matches or statistics."
+    : "Try one of the working shapes below, or open the builder to assemble it piece by piece.";
   elements.interpretationGrid.replaceChildren();
   if (elements.queryHelpSummary) {
     elements.queryHelpSummary.textContent = result.status === "ambiguous"
@@ -973,7 +1196,7 @@ function renderUnsupported(result) {
   }
 
   elements.tableMeta.textContent = "";
-  clearTable("Rewrite the question, or open the builder to load matching rows.");
+  clearTable(outsideArchive ? "No archive results for this question." : "Rewrite the question, or open the builder to load matching rows.");
   hideQueryCitation();
 }
 
@@ -1052,8 +1275,11 @@ function renderResult(result) {
       elements.queryHelp.hidden = false;
       elements.queryHelp.open = true;
     }
-    elements.answerHeadline.textContent = "The parser needs a clearer version of that question.";
-    elements.answerMeta.textContent = "Try the suggested rewrite, or open the builder if you want to build it piece by piece.";
+    elements.answerHeadline.textContent = result.error_message || "The parser needs a clearer version of that question.";
+    elements.answerMeta.textContent = result.original_question
+      ? `Question: ${result.original_question} · Answer the follow-up above, or edit your original question.`
+      : "Try the suggested rewrite, or open the builder if you want to build it piece by piece.";
+    if (result.original_question && pendingClarification) showClarificationForm(result.followup || "", result.target || "");
     elements.interpretationGrid.replaceChildren();
     clearTable("No rows yet. Try the rewrite, or open the builder to continue.");
     hideQueryCitation();
@@ -1084,9 +1310,17 @@ function renderResult(result) {
     elements.queryHelp.hidden = false;
     elements.queryHelp.open = false;
   }
-  setTableSchema(tableKind);
+  const askEvidence = result.action === "answer" || !!result.parsed;
+  setTableSchema(tableKind, askEvidence ? result : null);
+  const matchLabel = elements.summaryMatchCount?.parentElement?.querySelector(".query-pulse__label");
+  if (matchLabel && Array.isArray(result.seasonal_results)) matchLabel.textContent = "Subject-match records";
+  else if (matchLabel && parsed.intent_type === "record" && normalizeQuerySubjectType(parsed.subject_type) === "player") matchLabel.textContent = "Performances found";
   renderInterpretation(parsed);
-  renderRows(normalized?.rows || [], tableKind);
+  renderRows(normalized?.rows || [], tableKind, askEvidence ? result : null);
+  if (askEvidence) renderAggregateResults(result);
+  if (!normalized?.rows?.length && result.summary?.match_count > 0) {
+    clearTable("Matching performances found, but evidence rows are unavailable.");
+  }
   elements.tableMeta.textContent = normalized?.tableMeta || "No matching records.";
   renderQueryCitation({
     question: elements.questionInput.value.trim().slice(0, 120),
@@ -1106,16 +1340,51 @@ function updateUrl() {
 }
 
 let questionRunning = false;
+let pendingClarification = null;
+let lastBuilderQuestion = "";
+const askContinuation = createAskContinuation(postJson);
 
-async function tryParseQuestion(question) {
+async function tryParseQuestion(question, clarificationUsed) {
+  if (typeof postJson !== "function") {
+    return { success: false, error: "The query service is unavailable right now.", confidence: "LOW" };
+  }
   try {
-    return await postJson("/query/parse", { question });
+    const result = await askContinuation.send({
+      domain: "domestic",
+      question,
+      clarification_used: clarificationUsed
+    }, clarificationUsed);
+    if (result.action === "answer") {
+      return { success: true, confidence: "HIGH", askResult: result };
+    }
+    if (result.action === "clarify" || result.action === "builder") {
+      return {
+        success: false,
+        status: "parse_help_needed",
+        action: result.action,
+        missing: Array.isArray(result.missing) ? result.missing : [],
+        error_message: result.clarification || (result.reason === "request_exceeds_supported_scope"
+          ? "This request is outside the currently supported query shapes. Try a simpler question."
+          : result.reason) || "I need one more detail before I can query the archive.",
+        builder_prefill: result.action === "builder" ? {
+          ...result.builder_prefill,
+          question: result.builder_prefill?.question || question,
+          missing: result.missing || [],
+          unresolved: result.unresolved || [],
+          candidates: result.candidates || result.builder_prefill?.candidates || []
+        } : null
+      };
+    }
+    if (result.action === "unsupported") {
+      return { success: true, confidence: "HIGH", askResult: { ...result, status: "unsupported" } };
+    }
+    return { success: false, status: "unsupported", error_message: result.reason || "That question is outside the archive." };
   } catch (error) {
-    return { success: false, error: error.message || "Parse request error", confidence: "LOW" };
+    return { success: false, error: error.message || "Query request error", confidence: "LOW" };
   }
 }
 
-async function runQuestion(question, source = "manual") {
+async function runQuestion(question, source = "manual", followup = false, target = "") {
   if (questionRunning) return;
 
   const trimmed = question.trim();
@@ -1125,14 +1394,47 @@ async function runQuestion(question, source = "manual") {
     return;
   }
 
+  if (!followup && trimmed === lastBuilderQuestion) {
+    showStatus("This question still needs a change before it can run. Edit it in the builder or above.", "error");
+    return;
+  }
+
   if (containsTemplatePlaceholders(trimmed)) {
     showStatus("Replace the bracketed placeholders before running the question.", "error", { kicker: "Template incomplete" });
     updateQuestionComposerState(trimmed);
     return;
   }
 
+  if (followup && !pendingClarification) {
+    showStatus("This query can no longer continue. Start a new question in the main form.", "error");
+    return;
+  }
+  let request = { question: trimmed, used: false };
+  if (followup && pendingClarification) {
+    const entityCorrection = isEntityCorrection(pendingClarification.missing);
+    const revised = entityCorrection
+      ? correctedEntityQuestion(pendingClarification.question, target, trimmed)
+      : pendingClarification.missing.includes("season_not_in_archive")
+        ? correctedSeasonQuestion(pendingClarification.question, trimmed)
+        : `${pendingClarification.question} ${trimmed}`;
+    if (!revised) {
+      showStatus(entityCorrection
+        ? "Enter the exact name to replace once, or edit the original question."
+        : "Enter a single season year, or edit the original question to change the season.", "error");
+      return;
+    }
+    request = { question: revised, used: true };
+  }
+  if (request.question.length > 500) {
+    showStatus("The combined question must be 500 characters or fewer. Shorten it and try again.", "error");
+    return;
+  }
+  const expectedInput = request.used ? pendingClarification.question : trimmed;
+  if (!request.used) pendingClarification = null;
   hideErrorBanner();
 
+  inputGeneration += 1;
+  const inputAtRequest = inputGeneration;
   questionRunning = true;
   const submitBtn = elements.submitButton;
   if (submitBtn) {
@@ -1152,9 +1454,31 @@ async function runQuestion(question, source = "manual") {
   });
 
   try {
-    const parseResult = await tryParseQuestion(trimmed);
+    const parseResult = await tryParseQuestion(request.question, request.used || source === "builder");
+    const inputUnchanged = inputAtRequest === inputGeneration && elements.questionInput.value.trim() === expectedInput;
+    if (!inputUnchanged) {
+      setIdleState();
+      showStatus("");
+      return;
+    }
+    if (!parseResult.error) {
+      lastBuilderQuestion = parseResult.action === "builder" ? request.question : "";
+      pendingClarification = parseResult.action === "clarify" && inputUnchanged
+        ? { question: request.question, missing: parseResult.missing } : null;
+      if (pendingClarification) {
+        parseResult.original_question = request.question;
+      } else if (request.used && inputUnchanged) {
+        applyQuestionText(request.question, { focus: false });
+      }
+    }
 
     if (!parseResult.success) {
+      if (parseResult.error && (request.used || source === "builder") && inputUnchanged) {
+        pendingClarification = null;
+        hideErrorBanner();
+        showStatus("This query can no longer continue. Start a new question in the main form.", "error");
+        return;
+      }
       if (parseResult.status === "parse_help_needed") {
         renderResult(parseResult);
         updateUrl(trimmed);
@@ -1163,8 +1487,9 @@ async function runQuestion(question, source = "manual") {
           outcome: "parse_help_needed",
           parser_confidence: parseResult.confidence || "LOW"
         });
-      showStatus("Use the builder or tighten the wording.", "error", {
-          kicker: parseResult.confidence === "LOW" ? "Prompt suggested" : "Need help"
+        showStatus(askContinuation.ready() ? (parseResult.error_message || "Use the builder or tighten the wording.")
+          : "This query can no longer continue. Start a new question in the main form.", askContinuation.ready() ? "neutral" : "error", {
+          kicker: parseResult.action === "clarify" ? "Need one detail" : "Need help"
         });
         return;
       }
@@ -1200,7 +1525,7 @@ async function runQuestion(question, source = "manual") {
       return;
     }
 
-    const result = await postJson("/query", { question: trimmed, limit: 12 });
+    const result = parseResult.askResult;
     renderResult(result);
     updateUrl(trimmed);
     trackEvent("ask_stats_completed", {
@@ -1221,7 +1546,7 @@ async function runQuestion(question, source = "manual") {
         ? (parseResult.confidence === "MEDIUM"
           ? "Answer ready. Double-check the wording if the match set looks off."
           : "Answer ready.")
-        : (result.status === "parse_help_needed" ? "I need clarification." : "That wording is not supported yet."),
+        : (result.action === "unsupported" ? unsupportedMessage(result.reason) : (result.status === "parse_help_needed" ? "I need clarification." : "That wording is not supported yet.")),
       result.status === "supported" ? "success" : "error",
       result.status === "supported"
         ? {
@@ -1263,6 +1588,8 @@ function resetBuilderState() {
   const existingSeasons = Array.isArray(builderState.availableSeasons) ? [...builderState.availableSeasons] : [];
   const existingSubjects = Array.isArray(builderState.availableSubjects) ? [...builderState.availableSubjects] : [];
   const existingTeams = Array.isArray(builderState.availableTeams) ? [...builderState.availableTeams] : [];
+  const existingPlayers = [...builderState.availablePlayers];
+  const existingPlayerStats = [...builderState.availablePlayerStats];
   builderState = {
     currentStep: 1,
     shape: null,
@@ -1275,11 +1602,13 @@ function resetBuilderState() {
     seasonRange: null,
     availableSeasons: existingSeasons,
     availableSubjects: existingSubjects,
+    availablePlayers: existingPlayers,
+    availablePlayerStats: existingPlayerStats,
     availableTeams: existingTeams
   };
 }
 
-function showBuilderStep(stepNum) {
+function showBuilderStep(stepNum, focus = false) {
   const steps = [
     builderElements.stepShape,
     builderElements.stepSubjects,
@@ -1304,12 +1633,20 @@ function showBuilderStep(stepNum) {
   }
   updateBuilderFooter();
   updateBuilderPreview();
+  if (focus) {
+    const target = stepNum === 1
+      ? builderElements.stepShape?.querySelector('input[name="shape"]:checked') || builderElements.stepShape?.querySelector('input[name="shape"]')
+      : stepNum === 2 ? builderElements.subjectSearch
+        : stepNum === 3 ? builderElements.statSearch
+          : builderElements.stepTimeframe?.querySelector('input[name="timeframe"]:checked') || builderElements.stepTimeframe?.querySelector('input[name="timeframe"]');
+    target?.focus();
+  }
 }
 
 function updateBuilderSubjectHint() {
   if (!builderElements.subjectHint) return;
   builderElements.subjectHint.textContent = builderState.shape === "comparison"
-    ? "Search and pick two players or teams to compare."
+    ? "Pick two different players or two different teams to compare."
     : builderState.shape === "record" || builderState.shape === "combination"
       ? "Subjects are optional for this question shape."
       : "Search for a player or team name.";
@@ -1331,6 +1668,10 @@ function updateBuilderFooter() {
   if (builderElements.submitBtn) {
     builderElements.submitBtn.hidden = !isLastStep;
   }
+  // The shared button display rule overrides the hidden attribute.
+  [builderElements.prevBtn, builderElements.nextBtn, builderElements.submitBtn].forEach((button) => {
+    if (button) button.style.display = button.hidden ? "none" : "";
+  });
 }
 
 function formatBuilderTimeframePhrase() {
@@ -1364,14 +1705,17 @@ function buildBuilderPreviewText() {
   const timeframeSuffix = timeframePhrase ? ` ${timeframePhrase}` : "";
 
   switch (shape) {
-    case "count":
-      return `How many times has ${subjectPhrase} recorded ${statPhrase}${timeframeSuffix}?`;
+    case "count": {
+      const operator = document.getElementById("builder-threshold-operator")?.value || "[comparator]";
+      const threshold = document.getElementById("builder-threshold-value")?.value || "[threshold]";
+      return `How many times has ${subjectPhrase} recorded ${operator} ${threshold} ${statPhrase} in a match${timeframeSuffix}?`;
+    }
     case "highest":
-      return `What is ${subjectPhrase}'s highest ${statPhrase}${timeframeSuffix}?`;
+      return `What is ${subjectPhrase}'s highest ${statPhrase} in a single match${timeframeSuffix}?`;
     case "lowest":
-      return `What is ${subjectPhrase}'s lowest ${statPhrase}${timeframeSuffix}?`;
+      return `What is ${subjectPhrase}'s lowest ${statPhrase} in a single match${timeframeSuffix}?`;
     case "comparison":
-      return `Compare ${subjectPhrase} on ${statPhrase}${timeframeSuffix}.`;
+      return `Compare ${subjectPhrase} on ${builderElements.aggregation?.value === "average" ? "average" : "total"} ${statPhrase}${timeframeSuffix}.`;
     case "trend":
       return `${subjectPhrase} ${statPhrase} across seasons${timeframeSuffix}.`;
     case "list":
@@ -1386,6 +1730,15 @@ function buildBuilderPreviewText() {
 }
 
 function updateBuilderPreview() {
+  if (builderElements.aggregationFields) {
+    builderElements.aggregationFields.hidden = builderState.shape !== "comparison";
+    builderElements.aggregationFields.style.display = builderElements.aggregationFields.hidden ? "none" : "";
+  }
+  const threshold = document.getElementById("builder-threshold-fields");
+  if (threshold) {
+    threshold.hidden = builderState.shape !== "count";
+    threshold.style.display = threshold.hidden ? "none" : "";
+  }
   if (!builderElements.questionPreview) return;
   builderElements.questionPreview.textContent = buildBuilderPreviewText();
 }
@@ -1398,10 +1751,12 @@ function validateBuilderStep(stepNum) {
       if (builderState.shape === "combination" || builderState.shape === "record") {
         return true;
       }
+      if (builderState.subjects?.length && builderElements.subjectSearch?.value.trim()) return false;
       if ((!builderState.subjects || !builderState.subjects.length) && builderElements.subjectSearch?.value.trim()) {
         builderState.subjects = builderState.shape === "comparison"
           ? builderElements.subjectSearch.value.split(",").map((value) => value.trim()).filter(Boolean).slice(0, 2)
           : [builderElements.subjectSearch.value.trim()];
+        builderElements.subjectSearch.value = "";
         renderBuilderSubjectChips();
         updateBuilderPreview();
       }
@@ -1431,9 +1786,9 @@ function validateBuilderStep(stepNum) {
 function getValidationErrorMessage(step) {
   switch (step) {
     case 1: return "Pick a question shape to continue.";
-    case 2: return builderState.shape === "comparison"
-      ? "Pick two subjects to compare."
-      : "Pick at least one subject to continue.";
+    case 2: return builderState.subjects?.length && builderElements.subjectSearch?.value.trim()
+      ? "Select the searched subject or clear the search before continuing."
+      : builderState.shape === "comparison" ? "Pick two subjects to compare." : "Pick at least one subject to continue.";
     case 3: return "Pick a stat to continue.";
     case 4: return "Pick a timeframe to continue.";
     default: return "Complete this step to continue.";
@@ -1446,8 +1801,10 @@ function showBuilderValidationError(message) {
   errorRegion.textContent = message;
   errorRegion.hidden = false;
   setTimeout(() => {
-    errorRegion.textContent = "";
-    errorRegion.hidden = true;
+    if (errorRegion.textContent === message) {
+      errorRegion.textContent = "";
+      errorRegion.hidden = true;
+    }
   }, 5000);
 }
 
@@ -1457,24 +1814,14 @@ function nextBuilderStep() {
     return;
   }
   if (builderState.currentStep < BUILDER_STEP_COUNT) {
-    showBuilderStep(builderState.currentStep + 1);
+    showBuilderStep(builderState.currentStep + 1, true);
   }
 }
 
 function prevBuilderStep() {
   if (builderState.currentStep > 1) {
-    showBuilderStep(builderState.currentStep - 1);
+    showBuilderStep(builderState.currentStep - 1, true);
   }
-}
-
-function getMatchDerivedTeamStats() {
-  return window.NetballStatsUI?.MATCH_DERIVED_TEAM_STATS || [
-    "wins",
-    "losses",
-    "draws",
-    "pointsAgainst",
-    "ladderPosition"
-  ];
 }
 
 function builderSubjectsAreTeams() {
@@ -1490,31 +1837,12 @@ function builderSubjectsAreTeams() {
   if (!teamNames.size) {
     return false;
   }
-  return subjects.every((subject) => {
-    if (teamNames.has(subject)) {
-      return true;
-    }
-    for (const teamName of teamNames) {
-      if (teamName.includes(subject) || subject.includes(teamName.replace(/^.*\b/, ""))) {
-        // Allow short nicknames like "Vixens" against "Melbourne Vixens"
-        const tokens = teamName.split(/\s+/);
-        if (tokens.some((token) => token === subject)) {
-          return true;
-        }
-      }
-    }
-    return false;
-  });
+  return subjects.every((subject) => teamNames.has(subject));
 }
 
 function getStatsList() {
-  const stats = window.NetballStatsUI?.STAT_LABEL_OVERRIDES || {};
-  const keys = Object.keys(stats);
-  const matchDerived = new Set(getMatchDerivedTeamStats());
-  if (builderSubjectsAreTeams()) {
-    return keys;
-  }
-  return keys.filter((key) => !matchDerived.has(key));
+  if (builderSubjectsAreTeams()) return ["points"];
+  return BUILDER_PLAYER_STATS.filter((key) => builderState.availablePlayerStats.includes(key));
 }
 
 function getSuggestedSubjects() {
@@ -1539,11 +1867,16 @@ function renderBuilderShapeOptions() {
   const radios = builderElements.stepShape.querySelectorAll('input[name="shape"]');
 
   radios.forEach((radio) => {
+    const description = radio.closest("label")?.querySelector(".builder-shape-option__desc");
+    if (description && ["highest", "lowest"].includes(radio.value)) {
+      description.textContent = "Single-match performance for one player or team";
+    } else if (description && !["highest", "lowest", "count", "trend", "comparison"].includes(radio.value)) {
+      description.textContent = "Not available in the bounded builder yet";
+    }
     radio.addEventListener("change", () => {
       builderState.shape = radio.value;
       updateBuilderSubjectHint();
       updateBuilderPreview();
-      nextBuilderStep();
     });
   });
 }
@@ -1559,6 +1892,7 @@ function renderBuilderSubjectChips() {
     chip.textContent = subject;
     chip.setAttribute("aria-label", `Remove ${subject}`);
     chip.addEventListener("click", () => {
+      builderGeneration += 1;
       builderState.subjects = builderState.subjects.filter((entry) => entry !== subject);
       renderBuilderSubjectChips();
       renderBuilderSubjectOptions();
@@ -1569,6 +1903,7 @@ function renderBuilderSubjectChips() {
 }
 
 function selectBuilderSubject(subject) {
+  builderGeneration += 1;
   const isComparison = builderState.shape === "comparison";
   if (isComparison) {
     if (!builderState.subjects.includes(subject)) {
@@ -1583,6 +1918,10 @@ function selectBuilderSubject(subject) {
   }
   if (builderElements.subjectSearch) {
     builderElements.subjectSearch.value = "";
+  }
+  if (builderState.stat && !getStatsList().includes(builderState.stat)) {
+    builderState.stat = null;
+    if (builderElements.statSearch) builderElements.statSearch.value = "";
   }
   renderBuilderSubjectChips();
   renderBuilderSubjectOptions();
@@ -1625,6 +1964,7 @@ function renderBuilderSubjectOptions() {
 }
 
 function selectBuilderStat(stat) {
+  builderGeneration += 1;
   builderState.stat = stat;
   if (builderElements.statSearch) {
     builderElements.statSearch.value = formatStatLabel(stat);
@@ -1648,7 +1988,8 @@ function renderBuilderStatOptions() {
   if (!matched.length) {
     const empty = document.createElement("p");
     empty.className = "builder-picker-empty";
-    empty.textContent = query ? "No matching stats." : "Start typing to search stats.";
+    empty.textContent = !stats.length ? "Player stats are unavailable until archive metadata refreshes."
+      : query ? "No matching stats." : "Start typing to search stats.";
     builderElements.statList.appendChild(empty);
     return;
   }
@@ -1764,62 +2105,344 @@ function populateBuilderSeasonSelects() {
 }
 
 async function submitBuilderQuery() {
-  if (!validateBuilderStep(BUILDER_STEP_COUNT)) {
-    showBuilderValidationError(getValidationErrorMessage(BUILDER_STEP_COUNT));
+  if (builderRunning) return;
+  if (questionRunning) {
+    showBuilderValidationError("Wait for the current question to finish before running this query.");
     return;
   }
-
-  const formData = {
-    shape: builderState.shape,
-    subjects: builderState.subjects,
-    stat: builderState.stat,
-    filters: builderState.filters,
-    logical_operator: builderState.logicalOperator,
-    timeframe: builderState.timeframe
-  };
-
-  if (builderState.timeframe === "single") {
-    formData.seasons = builderState.seasonSingle ? [builderState.seasonSingle] : [];
-  } else if (builderState.timeframe === "range") {
-    const from = builderState.seasonRange?.from || 0;
-    const to = builderState.seasonRange?.to || 0;
-    formData.seasons = [];
-    for (let i = from; i <= to; i++) {
-      formData.seasons.push(i);
+  for (let step = 1; step <= BUILDER_STEP_COUNT; step++) {
+    if (!validateBuilderStep(step)) {
+      showBuilderStep(step, true);
+      showBuilderValidationError(getValidationErrorMessage(step));
+      return;
     }
-  } else {
-    formData.seasons = null;
   }
+  const { shape, subjects, stat, timeframe, seasonRange } = builderState;
+  if (builderState.unrepresentablePrefill) {
+    showBuilderValidationError("This handoff includes details the wizard cannot preserve. Close it and edit the original question instead.");
+    return;
+  }
+  const seasonal = ["trend", "comparison"].includes(shape);
+  if (!["highest", "lowest", "count", "trend", "comparison"].includes(shape) || subjects.length !== (shape === "comparison" ? 2 : 1)) {
+    showBuilderValidationError("Only single-subject match records and threshold counts, or season trends and comparisons, are available here.");
+    return;
+  }
+  const sameName = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+  const teams = builderState.availableTeams.map((team) => team?.squad_name || team).filter((name) => typeof name === "string");
+  const entities = [];
+  for (const subject of subjects) {
+    const matchingTeams = teams.filter((name) => sameName(name, subject));
+    const matchingPlayers = builderState.availablePlayers.filter((name) => sameName(name, subject));
+    if (matchingTeams.length + matchingPlayers.length !== 1) {
+      showBuilderValidationError("Select an exact player or team name from the archive. Unknown or ambiguous names cannot be used.");
+      return;
+    }
+    entities.push(matchingTeams.length ? { type: "team", name: matchingTeams[0] } : { type: "player", name: matchingPlayers[0] });
+  }
+  const entity = entities[0];
+  if (shape === "comparison" && (entities[0].type !== entities[1].type || sameName(entities[0].name, entities[1].name))) {
+    showBuilderValidationError("Pick two distinct subjects of the same type: two players or two teams.");
+    return;
+  }
+  if (entity.type === "team" && shape === "count") {
+    showBuilderValidationError("Threshold counts are available for named players only.");
+    return;
+  }
+  if (entity.type === "team" && stat !== "points") {
+    showBuilderValidationError("Team queries only support points, not team stats.");
+    return;
+  }
+  if (entity.type === "player" && (!BUILDER_PLAYER_STATS.includes(stat) || !builderState.availablePlayerStats.includes(stat))) {
+    showBuilderValidationError(BUILDER_UNAVAILABLE_STAT);
+    return;
+  }
+  if (timeframe === "range" && seasonRange.from > seasonRange.to) {
+    showBuilderValidationError("The first season must not be after the last season.");
+    return;
+  }
+  if (seasonal && timeframe === "alltime") {
+    showBuilderValidationError("Choose explicit seasons for a trend or comparison; all-time is not supported.");
+    return;
+  }
+  let seasons = { kind: "all_available" };
+  if (!builderState.availableSeasons.length) {
+    showBuilderValidationError(BUILDER_UNAVAILABLE_SEASON);
+    return;
+  }
+  if (timeframe !== "alltime") {
+    const from = timeframe === "single" ? builderState.seasonSingle : seasonRange?.from;
+    const to = timeframe === "single" ? from : seasonRange?.to;
+    const maxSeasons = seasonal ? 10 : 20;
+    if (!["single", "range"].includes(timeframe) || !Number.isInteger(from) || !Number.isInteger(to) || to - from >= maxSeasons) {
+      showBuilderValidationError(`Choose a valid season or range of up to ${maxSeasons} seasons.`);
+      return;
+    }
+    seasons = Array.from({ length: to - from + 1 }, (_, index) => from + index);
+    if (seasons.some((year) => !builderState.availableSeasons.includes(year))) {
+      showBuilderValidationError(BUILDER_UNAVAILABLE_SEASON);
+      return;
+    }
+  }
+  const selectedFilter = (name) => builderElements.form.querySelector(`[name="filter-${name}"]`)?.checked;
+  if (selectedFilter("location") || selectedFilter("games") || Array.from(builderElements.form.querySelectorAll('[name^="filter-"]')).some((field) => field.checked && !["opponent", "location", "games"].includes(field.value))) {
+    showBuilderValidationError("Location, minimum games and other filters are not supported by this query. Remove them or edit your question.");
+    return;
+  }
+  let opponent;
+  if (seasonal && selectedFilter("opponent")) {
+    showBuilderValidationError("The opponent filter is not supported for season trends or comparisons. Remove it to continue.");
+    return;
+  }
+  if (selectedFilter("opponent")) {
+    const value = builderElements.filterOpponent?.querySelector("input")?.value.trim() || "";
+    if (!value) {
+      showBuilderValidationError("Enter an opponent or remove the opponent filter.");
+      return;
+    }
+    const matches = teams.filter((name) => sameName(name, value));
+    if (matches.length !== 1) {
+      showBuilderValidationError("Enter the exact name of an available opponent team.");
+      return;
+    }
+    opponent = { type: "team", name: matches[0] };
+    if (entity.type === "team" && sameName(entity.name, opponent.name)) {
+      showBuilderValidationError("Choose a different opponent team.");
+      return;
+    }
+  }
+  const measure = entity.type === "team" ? "team_match_score" : stat;
+  const draft = seasonal
+    ? { shape, ...(shape === "comparison" ? { entities } : { entity }), measure, seasons, grain: "season" }
+    : { shape: shape === "count" ? "threshold_count" : "match_record", entity, measure };
+  if (shape === "comparison") {
+    const aggregation = builderElements.aggregation?.value;
+    if (!["total", "average"].includes(aggregation)) {
+      showBuilderStep(3, true);
+      builderElements.aggregation?.focus();
+      showBuilderValidationError("Choose total or average for the comparison.");
+      return;
+    }
+    draft.aggregation = aggregation;
+  } else if (shape === "count") {
+    const comparator = document.getElementById("builder-threshold-operator")?.value;
+    const threshold = document.getElementById("builder-threshold-value")?.value.trim();
+    const validComparator = [">", ">=", "<", "<=", "="].includes(comparator);
+    if (!validComparator || !/^\d{1,3}$/.test(threshold || "")) {
+      showBuilderStep(3, true);
+      document.getElementById(validComparator ? "builder-threshold-value" : "builder-threshold-operator")?.focus();
+      showBuilderValidationError("Choose a comparator and enter a whole-number threshold from 0 to 999.");
+      return;
+    }
+    Object.assign(draft, { comparator, threshold: Number(threshold), grain: "match" });
+  } else if (!seasonal) draft.ranking = shape;
+  draft.seasons = seasons;
+  if (opponent) draft.opponent = opponent;
 
+  const snapshot = () => JSON.stringify({ shape: builderState.shape, subjects: builderState.subjects, stat: builderState.stat,
+    timeframe: builderState.timeframe, seasonSingle: builderState.seasonSingle, seasonRange: builderState.seasonRange,
+    search: builderElements.subjectSearch?.value, statSearch: builderElements.statSearch?.value,
+    filters: Array.from(builderElements.form.querySelectorAll('[name^="filter-"]')).map((field) => [field.value, field.checked]),
+    opponent: builderElements.filterOpponent?.querySelector("input")?.value,
+    comparator: document.getElementById("builder-threshold-operator")?.value, threshold: document.getElementById("builder-threshold-value")?.value,
+    aggregation: builderElements.aggregation?.value });
+  const fieldsAtRequest = snapshot();
+  const generation = builderGeneration;
+  const session = builderSession;
+  const inputAtRequest = inputGeneration;
+  const stale = () => generation !== builderGeneration || inputAtRequest !== inputGeneration || !builderElements.modal.open || fieldsAtRequest !== snapshot();
+  builderRunning = true;
+  if (builderElements.submitBtn) builderElements.submitBtn.disabled = true;
+  showBuilderValidationError("Checking the query…");
+  trackEvent("ask_stats_submitted", { source: "builder" });
   try {
-    showLoadingStatus(QUERY_LOADING_MESSAGES, "Building query");
-
-    const requestBody = {
-      builder_source: true,
-      shape: formData.shape,
-      subjects: formData.subjects,
-      subject: formData.subjects?.[0] || null,
-      stat: formData.stat,
-      filters: formData.filters,
-      logical_operator: formData.logical_operator,
-      seasons: formData.seasons,
-      limit: 12
-    };
-
-    const result = await postJson("/query", requestBody);
-
-    renderResult(result);
+    if (typeof postJson !== "function") throw new Error("Query service unavailable");
+    const result = await askContinuation.send({ domain: "domestic", draft });
+    if (stale()) {
+      if (session === builderSession && builderElements.modal.open) showBuilderValidationError("The query changed while checking. Run it again.");
+      return;
+    }
+    const parsed = result.parsed || {};
+    const sameSeasons = (actual, expected) => Array.isArray(actual) && actual.length === expected.length &&
+      [...actual].sort((a, b) => a - b).every((year, index) => year === [...expected].sort((a, b) => a - b)[index]);
+    const expectedSeasons = Array.isArray(seasons) ? seasons : parsed.seasons;
+    const validSeasons = Array.isArray(parsed.seasons) && parsed.seasons.length > 0 &&
+      parsed.seasons.every((year) => Number.isInteger(year) && year > 0) && new Set(parsed.seasons).size === parsed.seasons.length;
+    const plan = result.plan;
+    const step = Array.isArray(plan) && plan.length === 1 ? plan[0] : null;
+    const sameEntity = (actual, expected) => actual && actual.type === expected.type && sameName(actual.name, expected.name) &&
+      Object.keys(actual).every((key) => ["type", "name"].includes(key));
+    const seasonalPlanMatches = seasonal && step &&
+      Object.keys(step).every((key) => ["shape", shape === "comparison" ? "entities" : "entity", "measure", "seasons", "grain", ...(shape === "comparison" ? ["aggregation"] : [])].includes(key)) &&
+      step.shape === shape && step.measure === measure && step.grain === "season" && sameSeasons(step.seasons, seasons) &&
+      (shape === "trend" ? sameEntity(step.entity, entity) : Array.isArray(step.entities) && step.entities.length === 2 &&
+        step.entities.every((item, index) => sameEntity(item, entities[index])) && step.aggregation === draft.aggregation);
+    const planMatches = step && Object.keys(step).every((key) => ["shape", "entity", "measure", "ranking", "seasons", "comparator", "threshold", "grain", "opponent"].includes(key)) &&
+      step.shape === draft.shape && step.entity?.type === entity.type && sameName(step.entity?.name, entity.name) &&
+      Object.keys(step.entity || {}).every((key) => ["type", "name"].includes(key)) && step.measure === draft.measure &&
+      (shape === "count" ? step.comparator === draft.comparator && step.threshold === draft.threshold && step.grain === "match" && !step.ranking
+        : step.ranking === draft.ranking && (step.grain == null || step.grain === "match") && step.comparator == null && step.threshold == null) &&
+      (Array.isArray(seasons) ? sameSeasons(step.seasons, seasons) : step.seasons?.kind === "all_available" && Object.keys(step.seasons).length === 1) &&
+      (!step.opponent ? !opponent : step.opponent.type === "team" && sameName(step.opponent.name, opponent?.name) && Object.keys(step.opponent).every((key) => ["type", "name"].includes(key)));
+    const seasonalParsedMatches = seasonal && seasonalPlanMatches && parsed.intent_type === shape && parsed.subject_type === entity.type &&
+      parsed.stat === stat && sameName(parsed.subject_label, entities.map((item) => item.name).join(" vs ")) &&
+      (!parsed.player_name || (entity.type === "player" && sameName(parsed.player_name, entity.name))) &&
+      (!parsed.team_name || (entity.type === "team" && sameName(parsed.team_name, entity.name))) &&
+      parsed.ranking == null && parsed.comparison == null && parsed.threshold == null && !parsed.location &&
+      (parsed.grain == null || parsed.grain === "season") &&
+      (parsed.aggregation == null || (shape === "comparison" && parsed.aggregation === draft.aggregation)) &&
+      result.scope?.domain === "domestic" && sameSeasons(result.scope?.seasons, seasons);
+    const recordParsedMatches = !seasonal && planMatches &&
+      parsed.intent_type === (shape === "count" ? "count" : "record") && parsed.subject_type === entity.type &&
+      sameName(parsed[entity.type === "team" ? "team_name" : "player_name"], entity.name) && parsed.stat === stat &&
+      (shape === "count" ? parsed.comparison === draft.comparator && parsed.threshold === draft.threshold : parsed.ranking === draft.ranking && parsed.comparison == null && parsed.threshold == null) && !parsed.aggregation;
+    if (result.action !== "answer" || result.status !== "supported" || !(seasonalParsedMatches || recordParsedMatches) ||
+        !validSeasons || !sameSeasons(parsed.seasons, expectedSeasons) || !sameName(parsed.opponent_name, opponent?.name) || parsed.team_filter || parsed.competition ||
+        parsed.conditions?.length || parsed.season_window ||
+        (result.scope?.domain && result.scope.domain !== "domestic") || result.scope?.team || result.scope?.competition || result.scope?.location ||
+        (result.scope?.opponent && !sameName(result.scope.opponent, opponent?.name)) ||
+        (result.scope?.seasons && !sameSeasons(result.scope.seasons, expectedSeasons))) {
+      showBuilderValidationError("The archive could not confirm the selected fields. No answer is shown; check the fields and try again.");
+      return;
+    }
+    pendingClarification = null;
+    lastBuilderQuestion = "";
     closeBuilderModal();
+    applyQuestionText("", { focus: false });
+    hideErrorBanner();
+    updateUrl();
+    renderResult(shape === "comparison" ? { ...result, parsed: { ...parsed, aggregation: draft.aggregation } } : result);
+    trackEvent("ask_stats_completed", { source: "builder", outcome: "supported", question_type: draft.shape, subject_type: entity.type, stat });
+    showStatus("Answer ready.", "success", { kicker: "Ready" });
   } catch (error) {
-    renderUnsupported({
-      status: "error",
-      reason: error.message || "Builder query failed"
-    });
-    showStatus(error.message || "Builder query failed.", "error");
+    if (!stale()) showBuilderValidationError([BUILDER_UNAVAILABLE_SEASON, BUILDER_UNAVAILABLE_STAT].includes(error.message)
+      ? error.message : "The query could not be completed. Check your selections or try again.");
+  } finally {
+    builderRunning = false;
+    if (builderElements.submitBtn) builderElements.submitBtn.disabled = false;
   }
 }
 
+function renderBuilderHandoff(prefill) {
+  const container = document.createElement("div");
+  container.className = "builder-step__content";
+  container.dataset.builderHandoff = "true";
+  const note = document.createElement("p");
+  note.textContent = askContinuation.ready()
+    ? "This query could not run as asked. Edit the original question or, where available, rebuild it using the fields below."
+    : "This query can no longer continue. Start a new query with the fields below or start a new question in the main form.";
+  container.appendChild(note);
+  const list = document.createElement("dl");
+  list.className = "hero-profile-list";
+  const labels = {
+    domain: "Archive", shape: "Shape", subject_type: "Subject type", subjects: "Subjects", subject: "Subject",
+    stat: "Stat", seasons: "Seasons", season_window: "Season window", scope: "Scope", ranking: "Ranking",
+    team_filter: "Team", opponent: "Opponent", competition: "Competition", filters: "Thresholds",
+    logical_operator: "Filter logic", interpreted: "Full interpretation", interpreted_plan: "Full plan", candidates: "Possible matches"
+  };
+  for (const [key, label] of Object.entries(labels)) {
+    const value = prefill[key];
+    if (value == null || value === "" || (Array.isArray(value) && !value.length)) continue;
+    const term = document.createElement("dt");
+    term.textContent = label;
+    const detail = document.createElement("dd");
+    detail.style.overflowWrap = "anywhere";
+    if (key === "stat") {
+      detail.textContent = formatStatLabel(value);
+    } else if (key === "filters" && Array.isArray(value)) {
+      detail.textContent = value.map((filter) => `${filter.operator || "?"} ${filter.threshold ?? "?"} ${filter.stat ? formatStatLabel(filter.stat) : ""}`).join("; ");
+    } else if (key === "opponent" && value.name) {
+      detail.textContent = value.name;
+    } else if (key === "season_window" && value.kind === "latest_available") {
+      detail.textContent = `Latest ${value.count} available seasons`;
+    } else {
+      detail.textContent = Array.isArray(value) && value.every((item) => typeof item !== "object")
+        ? value.join(", ") : typeof value === "object" ? JSON.stringify(value) : String(value);
+    }
+    list.append(term, detail);
+  }
+  container.appendChild(list);
+  const form = document.createElement("form");
+  form.className = "query-form";
+  const label = document.createElement("label");
+  label.htmlFor = "domestic-builder-question";
+  label.textContent = "Edit your question";
+  const input = document.createElement("textarea");
+  input.id = label.htmlFor;
+  input.maxLength = 500;
+  input.rows = 3;
+  input.className = "builder-search-input";
+  input.value = prefill.question;
+  form.append(label, input);
+  const unresolved = Array.isArray(prefill.unresolved) ? prefill.unresolved
+    : prefill.unresolved && typeof prefill.unresolved === "object" ? Object.entries(prefill.unresolved).map(([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`) : [];
+  const missing = [...(Array.isArray(prefill.missing) ? prefill.missing : []), ...unresolved];
+  const additions = missing.map((item, index) => {
+    const key = typeof item === "string" ? item.split(":")[0] : "";
+    if ((isEntityCorrection([key]) && (key !== "opponent" || /\b(?:against|beat|beats|beating)\b/i.test(prefill.question))) || key === "season_not_in_archive") {
+      const instruction = document.createElement("p");
+      instruction.textContent = `Edit the question directly to resolve ${key.replaceAll("_", " ")}.`;
+      form.appendChild(instruction);
+      return null;
+    }
+    const detailLabel = document.createElement("label");
+    detailLabel.htmlFor = `domestic-builder-missing-${index}`;
+    detailLabel.textContent = `Add detail: ${typeof item === "string" ? item.replaceAll("_", " ") : JSON.stringify(item)}`;
+    const detail = document.createElement("input");
+    detail.id = detailLabel.htmlFor;
+    detail.type = "text";
+    detail.className = "builder-search-input";
+    form.append(detailLabel, detail);
+    return detail;
+  }).filter(Boolean);
+  addEditableHandoff(form, prefill, "domestic", (question, result) => {
+    closeBuilderModal();
+    applyQuestionText(question, { focus: false });
+    lastBuilderQuestion = result.action === "builder" ? question : "";
+    if (result.action === "builder") {
+      renderResult({ status: "parse_help_needed", action: "builder", error_message: result.reason, builder_prefill: { ...result.builder_prefill, question, missing: result.missing || [], unresolved: result.unresolved || [], candidates: result.candidates || [] } });
+      if (!askContinuation.ready()) showStatus("This query can no longer continue. Start a new question in the main form.", "error");
+      return;
+    }
+    if (result.action === "clarify") {
+      pendingClarification = { question, missing: result.missing || [] };
+      renderResult({ status: "parse_help_needed", action: "clarify", error_message: result.clarification, original_question: question });
+      if (!askContinuation.ready()) showStatus("This query can no longer continue. Start a new question in the main form.", "error");
+      return;
+    }
+    renderResult(result);
+    showStatus("Answer ready.", "success", { kicker: "Ready" });
+  }, () => activeBuilderHandoff === form && builderElements.modal.open && form.parentElement === container && container.parentElement === (builderElements.form?.parentElement || builderElements.modal) && elements.questionInput.value.trim() === prefill.question.trim(), { sendDraft: (body, continuing) => askContinuation.send(body, continuing), canContinue: () => askContinuation.ready(), formatStatLabel, getInputGeneration: () => inputGeneration });
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  const button = document.createElement("button");
+  button.type = "submit";
+  button.className = "button button--primary";
+  button.textContent = "Run revised question";
+  form.append(status, button);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const revised = [input.value.trim(), ...additions.map((field) => field.value.trim()).filter(Boolean)].filter(Boolean).join(" ");
+    if (!revised || revised === prefill.question.trim()) {
+      status.textContent = "Edit the question or add a missing detail before trying again.";
+      return;
+    }
+    if (revised.length > 500) {
+      status.textContent = "The combined question must be 500 characters or fewer.";
+      return;
+    }
+    closeBuilderModal();
+    applyQuestionText(revised, { focus: false });
+    await runQuestion(revised, "builder");
+  });
+  container.appendChild(form);
+  activeBuilderHandoff = form;
+  return container;
+}
+
 function closeBuilderModal() {
+  builderGeneration += 1;
+  builderSession += 1;
+  activeBuilderHandoff = null;
   if (builderElements.modal) {
     builderElements.modal.close();
   }
@@ -1828,13 +2451,43 @@ function closeBuilderModal() {
 function openBuilderModalUI(prefill = {}) {
   if (!builderElements.modal) return;
 
+  builderGeneration += 1;
+  builderSession += 1;
+  activeBuilderHandoff = null;
+  builderElements.modal.querySelector('[data-builder-handoff="true"]')?.remove();
+  if (builderElements.form) {
+    // The form's display rule otherwise overrides the hidden attribute.
+    builderElements.form.hidden = Boolean(prefill.question);
+    builderElements.form.style.display = builderElements.form.hidden ? "none" : "";
+  }
+  if (builderElements.questionPreview) builderElements.questionPreview.hidden = Boolean(prefill.question);
+  if (builderElements.stepProgress) builderElements.stepProgress.hidden = Boolean(prefill.question);
+  if (prefill.question) {
+    const handoff = renderBuilderHandoff(prefill);
+    (builderElements.form?.parentElement || builderElements.modal).appendChild(handoff);
+    if (!builderElements.modal.open) builderElements.modal.showModal();
+    handoff.querySelector("textarea")?.focus();
+    return;
+  }
+
   resetBuilderState();
+  builderElements.form?.reset?.();
+  [builderElements.filterOpponent, builderElements.filterLocation, builderElements.filterGames].forEach((filter) => {
+    if (filter) filter.hidden = true;
+  });
   const prefillSubjects = Array.isArray(prefill.subjects)
     ? prefill.subjects
     : (prefill.subject ? [prefill.subject] : []);
   const prefillSeasons = Array.isArray(prefill.seasons)
     ? prefill.seasons
     : (prefill.seasons ? [prefill.seasons] : []);
+  const sortedSeasons = [...prefillSeasons].sort((a, b) => a - b);
+  builderState.unrepresentablePrefill = Boolean(
+    prefill.season_window || prefill.opponent || prefill.team_filter || prefill.competition || prefill.location ||
+    prefill.interpreted || prefill.interpreted_plan || prefill.filters?.length ||
+    (prefill.logical_operator && prefill.logical_operator !== "AND") ||
+    sortedSeasons.some((season, index) => index > 0 && season - sortedSeasons[index - 1] !== 1)
+  );
 
   // Prefill if provided
   if (prefill.shape) {
@@ -1849,6 +2502,9 @@ function openBuilderModalUI(prefill = {}) {
 
   if (prefill.stat) {
     builderState.stat = prefill.stat;
+  }
+  if (prefill.aggregation && builderElements.aggregation) {
+    builderElements.aggregation.value = prefill.aggregation;
   }
 
   if (prefill.filters && Array.isArray(prefill.filters)) {
@@ -1879,8 +2535,8 @@ function openBuilderModalUI(prefill = {}) {
   if (builderElements.subjectSearch) {
     builderElements.subjectSearch.value = "";
   }
-  if (builderElements.statSearch && builderState.stat) {
-    builderElements.statSearch.value = formatStatLabel(builderState.stat);
+  if (builderElements.statSearch) {
+    builderElements.statSearch.value = builderState.stat ? formatStatLabel(builderState.stat) : "";
   }
 
   populateBuilderSeasonSelects();
@@ -1939,6 +2595,8 @@ function setupBuilderEventListeners() {
 
   // Form submission
   if (builderElements.form) {
+    builderElements.form.addEventListener("input", () => { builderGeneration += 1; });
+    builderElements.form.addEventListener("change", () => { builderGeneration += 1; });
     builderElements.form.addEventListener("submit", (e) => {
       e.preventDefault();
       void submitBuilderQuery();
@@ -1956,15 +2614,45 @@ function setupBuilderEventListeners() {
       const query = builderElements.statSearch.value.trim().toLowerCase();
       const stats = getStatsList();
       const exact = stats.find((stat) => formatStatLabel(stat).toLowerCase() === query);
-      if (exact) {
-        builderState.stat = exact;
-      } else if (builderState.stat && !query) {
-        builderState.stat = null;
-      }
+      builderState.stat = exact || null;
       renderBuilderStatOptions();
       updateBuilderPreview();
     });
   }
+
+  // A threshold is required for the supported count shape.
+  const threshold = document.createElement("div");
+  threshold.id = "builder-threshold-fields";
+  threshold.className = "field";
+  threshold.hidden = builderState.shape !== "count";
+  threshold.style.display = threshold.hidden ? "none" : "";
+  const operatorLabel = document.createElement("label");
+  operatorLabel.htmlFor = "builder-threshold-operator";
+  operatorLabel.textContent = "Count comparator";
+  const operator = document.createElement("select");
+  operator.id = operatorLabel.htmlFor;
+  operator.className = "builder-search-input";
+  [["", "Select comparator…"], [">=", "At least"], [">", "More than"], ["<=", "At most"], ["<", "Less than"], ["=", "Exactly"]].forEach(([value, text]) => {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = text;
+    operator.appendChild(option);
+  });
+  const valueLabel = document.createElement("label");
+  valueLabel.htmlFor = "builder-threshold-value";
+  valueLabel.textContent = "Count threshold";
+  const value = document.createElement("input");
+  value.id = valueLabel.htmlFor;
+  value.type = "number";
+  value.className = "builder-search-input";
+  value.min = "0";
+  value.max = "999";
+  operator.addEventListener("change", updateBuilderPreview);
+  value.addEventListener("input", updateBuilderPreview);
+  threshold.append(operatorLabel, operator, valueLabel, value);
+  builderElements.stepStat?.appendChild(threshold);
+
+  builderElements.aggregation?.addEventListener("change", updateBuilderPreview);
 
   // Shape options
   renderBuilderShapeOptions();
@@ -1981,6 +2669,8 @@ function setupBuilderEventListeners() {
     openBuilderModalUI(prefill);
   });
 
+  builderElements.modal.addEventListener("cancel", () => { builderGeneration += 1; builderSession += 1; activeBuilderHandoff = null; });
+
   // Close modal on Escape
   builderElements.modal.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
@@ -1990,25 +2680,39 @@ function setupBuilderEventListeners() {
 }
 
 async function loadBuilderMetadata(meta) {
-  if (meta.seasons && Array.isArray(meta.seasons)) {
-    builderState.availableSeasons = meta.seasons;
-    populateBuilderSeasonSelects();
-  }
+  const seasons = Object.prototype.hasOwnProperty.call(meta, "completed_seasons") ? meta.completed_seasons : meta.seasons;
+  builderState.availableSeasons = Array.isArray(seasons) ? [...seasons] : [];
+  populateBuilderSeasonSelects();
   if (Array.isArray(meta.teams)) {
     builderState.availableTeams = meta.teams;
   }
-  const teamNames = (meta.teams || []).map((team) => team.squad_name).filter(Boolean);
-  if (meta.players && Array.isArray(meta.players)) {
-    builderState.availableSubjects = [...new Set([...teamNames, ...meta.players])];
-  } else if (meta.subjects && Array.isArray(meta.subjects)) {
-    builderState.availableSubjects = [...new Set([...teamNames, ...meta.subjects])];
-  } else if (teamNames.length) {
+  builderState.availablePlayerStats = Array.isArray(meta.builder_player_stats) ? [...meta.builder_player_stats] : [];
+  const teamNames = (meta.teams || []).map((team) => team.squad_name || team).filter((name) => typeof name === "string");
+  const setPlayers = (players) => {
+    builderState.availablePlayers = players.map((player) => player?.player_name || player).filter((name) => typeof name === "string");
+    builderState.availableSubjects = [...new Set([...teamNames, ...builderState.availablePlayers])];
+    renderBuilderSubjectOptions();
+  };
+  if (Array.isArray(meta.players)) setPlayers(meta.players);
+  else {
     builderState.availableSubjects = teamNames;
+    if (typeof fetchJson === "function") {
+      void fetchJson("/players").then((payload) => {
+        if (Array.isArray(payload.data)) setPlayers(payload.data);
+      }).catch((error) => {
+        console.error("Failed to load builder players:", error);
+      });
+    }
   }
 }
 
 async function init() {
+  const params = new URLSearchParams(window.location.search);
+  const initialQuestion = params.get("q");
+  if (params.has("q")) updateUrl();
+
   setIdleState();
+  setupBuilderEventListeners();
 
   try {
     const meta = await getMeta({ retries: 1 });
@@ -2027,11 +2731,6 @@ async function init() {
     }
   }
 
-  // Initialize builder modal
-  setupBuilderEventListeners();
-
-  const params = new URLSearchParams(window.location.search);
-  const initialQuestion = params.get("q");
   if (initialQuestion) {
     applyQuestionText(initialQuestion, { focus: false });
     await runQuestion(initialQuestion, "url");
@@ -2047,10 +2746,20 @@ elements.queryForm.addEventListener("submit", async (event) => {
 });
 
 elements.questionInput.addEventListener("input", () => {
+  inputGeneration += 1;
+  askContinuation.reset();
+  if (pendingClarification && elements.questionInput.value.trim() !== pendingClarification.question) {
+    pendingClarification = null;
+    hideErrorBanner();
+    showStatus("");
+  }
   updateQuestionComposerState(elements.questionInput.value);
 });
 
 elements.clearQuestion.addEventListener("click", () => {
+  askContinuation.reset();
+  pendingClarification = null;
+  lastBuilderQuestion = "";
   const previousQuestion = elements.questionInput.value || "";
   showStatus("");
   updateUrl("");
@@ -2063,6 +2772,9 @@ elements.clearQuestion.addEventListener("click", () => {
 
 if (elements.openBuilderTrigger) {
   elements.openBuilderTrigger.addEventListener("click", () => {
+    inputGeneration += 1;
+    askContinuation.reset();
+    pendingClarification = null;
     openBuilderModal({});
   });
 }
@@ -2075,6 +2787,7 @@ if (elements.queryTemplateStrip) {
     }
 
     const template = button.getAttribute("data-template") || "";
+    pendingClarification = null;
     applyQuestionText(template);
     trackEvent("ask_stats_template_selected", {
       template: button.querySelector(".query-template-button__label")?.textContent || "template"
@@ -2089,6 +2802,7 @@ elements.exampleStrip.addEventListener("click", async (event) => {
   }
 
   const example = button.getAttribute("data-example") || "";
+  pendingClarification = null;
   applyQuestionText(example, { focus: false });
   await runQuestion(example, "example");
 });

@@ -74,6 +74,26 @@
           </div>
         </form>
         
+        <button type="button" id="comparison-start" class="button button--ghost" aria-controls="comparison-panel" aria-expanded="false">Start a new team score comparison</button>
+        <section id="comparison-panel" class="query-builder" aria-labelledby="comparison-heading" hidden>
+          <div class="results-panel">
+            <div class="results-panel__heading">
+              <h2 id="comparison-heading">New team score comparison</h2>
+              <p class="results-panel__lead">Enter exact full archive names. This starts a new query, not a continuation.</p>
+            </div>
+            <form id="comparison-form" class="query-form">
+              <div class="field"><label for="comparison-team-1">Team 1 (exact full archive name)</label><input id="comparison-team-1" type="text" required autocomplete="off"></div>
+              <div class="field"><label for="comparison-team-2">Team 2 (exact full archive name)</label><input id="comparison-team-2" type="text" required autocomplete="off"></div>
+              <div class="field"><label for="comparison-competition">Competition (exact archive name)</label><input id="comparison-competition" type="text" required autocomplete="off"></div>
+              <div class="field"><label for="comparison-season">Season (4-digit year)</label><input id="comparison-season" type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required></div>
+              <div class="field"><label for="comparison-aggregation">Compare by</label><select id="comparison-aggregation"><option value="total">Total</option><option value="average">Average per match</option></select></div>
+              <p>Measure: Match score</p>
+              <p id="comparison-status" role="status" aria-live="polite"></p>
+              <button id="comparison-submit" type="submit" class="button button--primary">Run comparison</button>
+            </form>
+          </div>
+        </section>
+
         <div id="query-help" class="query-help" hidden>
           <p class="query-help__title">Try asking:</p>
           <ul class="query-help__examples">

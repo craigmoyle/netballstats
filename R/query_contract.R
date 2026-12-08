@@ -100,6 +100,7 @@ validate_query_contract <- function(contract) {
   } else {
     QUERY_CONTRACT_INTERNATIONAL_SHAPES
   }
+  if (is.null(contract$shape)) stop("Shape is required.", call. = FALSE)
   if (!contract$shape %in% allowed_shapes) {
     stop("That question shape is not supported for this archive.", call. = FALSE)
   }
@@ -184,7 +185,7 @@ query_contract_from_domestic_preview <- function(preview, limit = 12L) {
   shape <- query_contract_scalar(preview$shape)
   legacy_ranked_list <- identical(shape, "list") && !is.null(parsed$ranking)
   named_record <- identical(shape, "record") && length(parsed$subjects)
-  if (shape %in% c("highest", "lowest") || legacy_ranked_list || named_record) {
+  if (isTRUE(shape %in% c("highest", "lowest")) || legacy_ranked_list || named_record) {
     shape <- "record"
     scope <- "match"
   } else {
@@ -219,7 +220,7 @@ query_contract_from_domestic_preview <- function(preview, limit = 12L) {
 query_contract_from_domestic_builder <- function(body, limit = 12L) {
   shape <- query_contract_scalar(body$shape)
   ranking <- if (identical(shape, "lowest")) "lowest" else "highest"
-  if (shape %in% c("highest", "lowest")) shape <- "record"
+  if (isTRUE(shape %in% c("highest", "lowest"))) shape <- "record"
   subjects <- if (is.null(body$subjects) || !length(body$subjects) || all(is.na(body$subjects))) {
     character()
   } else {
@@ -237,7 +238,7 @@ query_contract_from_domestic_builder <- function(body, limit = 12L) {
   } else NULL
   subject_type <- query_contract_scalar(body$subject_type)
   if (is.null(subject_type)) {
-    subject_type <- if (shape %in% c("count", "list", "record") && length(subjects)) "entity" else if (shape %in% c("comparison", "trend") && length(subjects)) "entity" else if (identical(shape, "list")) "players" else if (identical(shape, "record")) "player" else NULL
+    subject_type <- if (isTRUE(shape %in% c("count", "list", "record", "comparison", "trend")) && length(subjects)) "entity" else if (identical(shape, "list")) "players" else if (identical(shape, "record")) "player" else NULL
   }
 
   query_contract(

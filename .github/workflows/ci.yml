@@ -80,12 +80,38 @@ jobs:
               -h 127.0.0.1 -U netballstats_ci -d netballstats -f /fixture.sql
 
       - name: Build API image
+        id: api_image
         run: docker build --tag netballstats-api:ci .
+
+      - name: Run Ask the Stats generation foundation suite
+        run: |
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 -e PGDATABASE=netballstats \
+            -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
+            -e ASK_STATS_VERSIONS_USE_SERVICE=1 -e ASK_STATS_VERSIONS_REQUIRE_FULL=1 \
+            netballstats-api:ci Rscript scripts/test_ask_stats_versions.R
+
+      - name: Run Ask the Stats PostgreSQL runtime regression suite
+        run: |
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 \
+            -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
+            -e ASK_STATS_TEST_PGDATABASE=netballstats \
+            netballstats-api:ci Rscript scripts/test_ask_stats_runtime.R
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 \
+            -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
+            -e ASK_STATS_HANDOFF_PGDATABASE=netballstats \
+            netballstats-api:ci Rscript scripts/test_ask_stats_handoff.R
 
       - name: Run database-free R correctness suites
         run: |
           docker run --rm netballstats-api:ci Rscript scripts/test_scoring_contract.R
           docker run --rm netballstats-api:ci Rscript scripts/test_query_contract.R
+          docker run --rm netballstats-api:ci Rscript scripts/test_ask_stats_interpreter.R
+          docker run --rm netballstats-api:ci Rscript scripts/test_ask_stats_builder.R
+          docker run --rm netballstats-api:ci Rscript scripts/test_ask_stats_handoff.R
+          docker run --rm netballstats-api:ci Rscript scripts/benchmark_ask_stats_catalog.R --self-test
           docker run --rm netballstats-api:ci Rscript scripts/test_international_refresh.R
           docker run --rm netballstats-api:ci Rscript scripts/build_international_database_test.R
           docker run --rm netballstats-api:ci Rscript scripts/test_build_database_memory_guard.R
@@ -121,6 +147,164 @@ jobs:
           NETBALL_STATS_API_BASE_URL: http://127.0.0.1:8000
         run: npm run test:browser
 
+      - name: Load isolated Ask the Stats corpus database
+        id: corpus_fixture
+        run: |
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 \
+            -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
+            -v "$PWD/scripts/ci_postgres_fixture.sql:/base.sql:ro" \
+            -v "$PWD/scripts/fixtures/ask-stats-v1-postgres.sql:/overlay.sql:ro" \
+            postgres:16-alpine sh -ec '
+              psql -X -v ON_ERROR_STOP=1 -d netballstats -c "CREATE DATABASE ask_stats_corpus"
+              psql -X -v ON_ERROR_STOP=1 -d ask_stats_corpus -f /base.sql -f /overlay.sql
+            '
+
+      - name: Start isolated Ask the Stats API
+        run: |
+          docker run --detach --name netballstats-ci-corpus-api --network host \
+            -e NETBALL_STATS_DATABASE_URL='postgresql://netballstats_ci:netballstats_ci@127.0.0.1:5432/ask_stats_corpus?sslmode=disable' \
+            -e NETBALL_STATS_HOST=127.0.0.1 -e NETBALL_STATS_PORT=18089 \
+            -e NETBALL_STATS_REQUEST_TELEMETRY=false \
+            -e NETBALL_STATS_RATE_LIMIT_MAX_REQUESTS=500 \
+            netballstats-api:ci
+          for attempt in {1..30}; do
+            if [ "$(docker inspect -f '{{.State.Running}}' netballstats-ci-corpus-api)" != true ]; then
+              break
+            fi
+            if curl --fail --silent http://127.0.0.1:18089/ready >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs netballstats-ci-corpus-api
+          exit 1
+
+      - name: Run 48-case Ask the Stats live corpus
+        env:
+          NETBALL_STATS_API_BASE_URL: http://127.0.0.1:18089
+        run: npm run test:ask-corpus
+
+      - name: Run 48-case Ask the Stats browser corpus
+        env:
+          NETBALL_STATS_API_BASE_URL: http://127.0.0.1:18089
+        run: node scripts/test_ask_stats_v1_browser.mjs
+
+      - name: Trace all six Ask the Stats corpus handoffs
+        if: ${{ !cancelled() && steps.corpus_fixture.outcome == 'success' }}
+        run: |
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 \
+            -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
+            -e ASK_STATS_TEST_PGDATABASE=ask_stats_corpus \
+            netballstats-api:ci Rscript scripts/test_ask_stats_handoff_corpus.R
+
+      - name: Run additional Ask the Stats PostgreSQL tests
+        if: ${{ !cancelled() && steps.corpus_fixture.outcome == 'success' }}
+        run: |
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 \
+            -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
+            -e ASK_STATS_TEST_PGDATABASE=ask_stats_corpus \
+            netballstats-api:ci sh -ec '
+              Rscript -e '\''stopifnot(all(vapply(c("DBI", "RPostgres", "jsonlite"), requireNamespace, logical(1), quietly=TRUE)))'\''
+              failed=0
+              for test in scripts/test_ask_stats_team_shapes.R scripts/test_ask_stats_rankings.R scripts/test_ask_stats_international_seasonal.R; do
+                Rscript "$test" || failed=1
+              done
+              exit "$failed"
+            '
+
+      - name: Load isolated API regression database
+        id: regression_fixture
+        if: ${{ !cancelled() && steps.api_image.outcome == 'success' }}
+        run: |
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 \
+            -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
+            -v "$PWD/scripts/ci_postgres_fixture.sql:/base.sql:ro" \
+            -v "$PWD/scripts/fixtures/api-regression-postgres.sql:/overlay.sql:ro" \
+            postgres:16-alpine sh -ec '
+              psql -X -v ON_ERROR_STOP=1 -d netballstats -c "CREATE DATABASE api_regression"
+              psql -X -v ON_ERROR_STOP=1 -d api_regression -f /base.sql -f /overlay.sql
+            '
+
+      - name: Start isolated API regression instance
+        id: regression_api
+        if: ${{ !cancelled() && steps.regression_fixture.outcome == 'success' }}
+        run: |
+          docker run --detach --name netballstats-ci-regression-api --network host \
+            -e NETBALL_STATS_DATABASE_URL='postgresql://netballstats_ci:netballstats_ci@127.0.0.1:5432/api_regression?sslmode=disable' \
+            -e NETBALL_STATS_HOST=127.0.0.1 -e NETBALL_STATS_PORT=18090 \
+            -e R_PROFILE_USER=/dev/null \
+            -e NETBALL_STATS_REQUEST_TELEMETRY=false \
+            -e NETBALL_STATS_RATE_LIMIT_MAX_REQUESTS=1000 \
+            netballstats-api:ci
+          for attempt in {1..30}; do
+            if [ "$(docker inspect -f '{{.State.Running}}' netballstats-ci-regression-api)" != true ]; then
+              break
+            fi
+            if docker logs netballstats-ci-regression-api 2>&1 | grep -F 'Running plumber API at http://127.0.0.1:18090' >/dev/null && \
+              curl --fail --silent --max-time 2 http://127.0.0.1:18090/ready >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs netballstats-ci-regression-api
+          exit 1
+
+      - name: Run full API regression suite
+        if: ${{ !cancelled() && steps.regression_api.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          output=$(mktemp)
+          trap 'rm -f "$output"' EXIT
+          docker run --rm --name netballstats-ci-regression-test --network host \
+            -e NETBALL_STATS_DATABASE_URL='postgresql://netballstats_ci:netballstats_ci@127.0.0.1:5432/api_regression?sslmode=disable' \
+            -e NETBALL_STATS_API_BASE_URL=http://127.0.0.1:18090 \
+            -e R_PROFILE_USER=/dev/null \
+            netballstats-api:ci Rscript scripts/test_api_regression.R 2>&1 | tee "$output"
+          if grep -i 'skipped' "$output"; then
+            echo 'API regression suite reported a skip.' >&2
+            exit 1
+          fi
+          for marker in \
+            'fetch_nwar_rows unit tests pass' \
+            'match_scoreflow_summary DB validation pass' \
+            'API: international query uses archive-backed leaders and rejects unsupported wording' \
+            'All API regression checks passed.'; do
+            grep -F "$marker" "$output" >/dev/null || { echo "Missing regression check: $marker" >&2; exit 1; }
+          done
+
       - name: Show API logs on failure
         if: failure()
-        run: docker logs netballstats-ci-api 2>/dev/null || true
+        run: |
+          docker logs netballstats-ci-api 2>/dev/null || true
+          docker logs netballstats-ci-corpus-api 2>/dev/null || true
+          docker logs netballstats-ci-regression-api 2>/dev/null || true
+
+      - name: Clean up isolated API regression resources
+        if: always()
+        run: |
+          failed=0
+          for container in netballstats-ci-regression-test netballstats-ci-regression-api; do
+            if docker inspect "$container" >/dev/null 2>&1; then
+              docker rm --force "$container" || failed=1
+            fi
+          done
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 \
+            -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
+            postgres:16-alpine \
+            psql -X -v ON_ERROR_STOP=1 -d netballstats -c 'DROP DATABASE IF EXISTS api_regression WITH (FORCE)' || failed=1
+          exit "$failed"
+
+      - name: Clean up isolated Ask the Stats resources
+        if: always()
+        run: |
+          docker rm --force netballstats-ci-corpus-api 2>/dev/null || true
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 \
+            -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
+            postgres:16-alpine \
+            psql -X -v ON_ERROR_STOP=1 -d netballstats -c 'DROP DATABASE IF EXISTS ask_stats_corpus WITH (FORCE)'

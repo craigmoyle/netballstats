@@ -1,5 +1,12 @@
 BEGIN;
 
+CREATE TABLE ask_stats_version_history (domain text NOT NULL, token text NOT NULL, PRIMARY KEY (domain, token));
+CREATE TABLE ask_stats_versions (domain text PRIMARY KEY, token text NOT NULL,
+  FOREIGN KEY (domain, token) REFERENCES ask_stats_version_history (domain, token));
+INSERT INTO ask_stats_version_history VALUES
+  ('domestic', repeat('a', 64)), ('international', repeat('b', 64));
+INSERT INTO ask_stats_versions SELECT * FROM ask_stats_version_history;
+
 CREATE TABLE metadata (
   key text PRIMARY KEY,
   value text NOT NULL
@@ -8,6 +15,7 @@ CREATE TABLE metadata (
 CREATE TABLE teams (
   squad_id integer PRIMARY KEY,
   squad_name text NOT NULL,
+  squad_nickname text,
   squad_code text NOT NULL,
   squad_colour text NOT NULL
 );
@@ -20,6 +28,12 @@ CREATE TABLE players (
   player_name text NOT NULL,
   canonical_name text NOT NULL,
   search_name text NOT NULL
+);
+
+CREATE TABLE player_aliases (
+  player_id integer NOT NULL,
+  alias_name text NOT NULL,
+  alias_search_name text NOT NULL
 );
 
 CREATE TABLE matches (
@@ -36,7 +50,9 @@ CREATE TABLE matches (
   away_score integer,
   venue_id integer NOT NULL,
   venue_name text NOT NULL,
-  local_start_time timestamptz NOT NULL
+  local_start_time timestamptz NOT NULL,
+  utc_start_time timestamptz NOT NULL,
+  match_status text NOT NULL DEFAULT 'complete'
 );
 
 CREATE TABLE player_match_stats (
@@ -105,23 +121,26 @@ INSERT INTO metadata (key, value) VALUES
   ('refreshed_at', '2026-01-15T00:00:00Z'),
   ('build_mode', 'ci-fixture');
 
-INSERT INTO teams (squad_id, squad_name, squad_code, squad_colour) VALUES
-  (101, 'Harbour Hawks', 'HAW', '#006b6b'),
-  (202, 'Desert Sparks', 'DSP', '#d97706');
+INSERT INTO teams (squad_id, squad_name, squad_nickname, squad_code, squad_colour) VALUES
+  (101, 'Harbour Hawks', 'Hawks', 'HAW', '#006b6b'),
+  (202, 'Desert Sparks', 'Sparks', 'DSP', '#d97706');
 
 INSERT INTO players (
   player_id, firstname, surname, short_display_name, player_name, canonical_name, search_name
 ) VALUES
-  (1, 'Alex', 'Archer', 'A. Archer', 'Alex Archer', 'Alex Archer', 'alex archer'),
-  (2, 'Tahlia', 'Turner', 'T. Turner', 'Tahlia Turner', 'Tahlia Turner', 'tahlia turner');
+  (1, 'Alex', 'Archer', 'A. Archer', 'Alex Archer', 'Alex Archer', 'alexarcher'),
+  (2, 'Tahlia', 'Turner', 'T. Turner', 'Tahlia Turner', 'Tahlia Turner', 'tahliaturner');
+
+INSERT INTO player_aliases (player_id, alias_name, alias_search_name)
+SELECT player_id, player_name, regexp_replace(lower(player_name), '[^a-z0-9]+', '', 'g') FROM players;
 
 INSERT INTO matches (
   match_id, season, competition_phase, round_number, game_number,
   home_squad_id, away_squad_id, home_squad_name, away_squad_name,
-  home_score, away_score, venue_id, venue_name, local_start_time
+  home_score, away_score, venue_id, venue_name, local_start_time, utc_start_time
 ) VALUES
-  (5001, 2025, 'regular', 1, 1, 101, 202, 'Harbour Hawks', 'Desert Sparks', 58, 54, 10, 'Harbour Arena', '2025-04-05 19:00:00+10'),
-  (5002, 2024, 'regular', 1, 1, 202, 101, 'Desert Sparks', 'Harbour Hawks', 52, 61, 20, 'Desert Dome', '2024-04-06 18:00:00+10');
+  (5001, 2025, 'regular', 1, 1, 101, 202, 'Harbour Hawks', 'Desert Sparks', 58, 54, 10, 'Harbour Arena', '2025-04-05 19:00:00+10', '2025-04-05 09:00:00+00'),
+  (5002, 2024, 'regular', 1, 1, 202, 101, 'Desert Sparks', 'Harbour Hawks', 52, 61, 20, 'Desert Dome', '2024-04-06 18:00:00+10', '2024-04-06 08:00:00+00');
 
 INSERT INTO player_period_stats (
   player_id, squad_id, squad_name, season, round_number, match_id, period, stat, value_number
@@ -141,7 +160,19 @@ INSERT INTO player_period_stats (
   (2, 202, 'Desert Sparks', 2024, 1, 5002, 1, 'intercepts', 2),
   (2, 202, 'Desert Sparks', 2024, 1, 5002, 2, 'intercepts', 2),
   (2, 202, 'Desert Sparks', 2024, 1, 5002, 3, 'intercepts', 1),
-  (2, 202, 'Desert Sparks', 2024, 1, 5002, 4, 'intercepts', 1);
+  (2, 202, 'Desert Sparks', 2024, 1, 5002, 4, 'intercepts', 1),
+  (1, 101, 'Harbour Hawks', 2025, 1, 5001, 1, 'goal1', 25),
+  (1, 101, 'Harbour Hawks', 2025, 1, 5001, 1, 'goal2', 3),
+  (1, 101, 'Harbour Hawks', 2025, 1, 5001, 1, 'goals', 28),
+  (2, 202, 'Desert Sparks', 2025, 1, 5001, 1, 'goal1', 23),
+  (2, 202, 'Desert Sparks', 2025, 1, 5001, 1, 'goal2', 2),
+  (2, 202, 'Desert Sparks', 2025, 1, 5001, 1, 'goals', 25),
+  (1, 101, 'Harbour Hawks', 2024, 1, 5002, 1, 'goal1', 26),
+  (1, 101, 'Harbour Hawks', 2024, 1, 5002, 1, 'goal2', 2),
+  (1, 101, 'Harbour Hawks', 2024, 1, 5002, 1, 'goals', 28),
+  (2, 202, 'Desert Sparks', 2024, 1, 5002, 1, 'goal1', 24),
+  (2, 202, 'Desert Sparks', 2024, 1, 5002, 1, 'goal2', 1),
+  (2, 202, 'Desert Sparks', 2024, 1, 5002, 1, 'goals', 25);
 
 INSERT INTO player_match_stats (
   player_id, match_id, season, round_number, squad_id, squad_name, stat, match_value
@@ -156,7 +187,10 @@ INSERT INTO player_match_stats (
   (1, 5001, 2025, 1, 101, 'Harbour Hawks', 'points', 31),
   (2, 5001, 2025, 1, 202, 'Desert Sparks', 'points', 27),
   (1, 5002, 2024, 1, 101, 'Harbour Hawks', 'points', 30),
-  (2, 5002, 2024, 1, 202, 'Desert Sparks', 'points', 26);
+  (2, 5002, 2024, 1, 202, 'Desert Sparks', 'points', 26),
+  (1, 5001, 2025, 1, 101, 'Harbour Hawks', 'netPoints', 110),
+  (1, 5002, 2024, 1, 101, 'Harbour Hawks', 'netPoints', 105),
+  (2, 5001, 2025, 1, 202, 'Desert Sparks', 'netPoints', 90);
 
 INSERT INTO player_match_participation (
   player_id, match_id, season, round_number, squad_id, squad_name
@@ -179,19 +213,19 @@ FROM (VALUES
   (101, 'Harbour Hawks', 2025, 1, 5001, 1, 15),
   (101, 'Harbour Hawks', 2025, 1, 5001, 2, 14),
   (101, 'Harbour Hawks', 2025, 1, 5001, 3, 14),
-  (101, 'Harbour Hawks', 2025, 1, 5001, 4, 15),
+  (101, 'Harbour Hawks', 2025, 1, 5001, 4, 12),
   (202, 'Desert Sparks', 2025, 1, 5001, 1, 14),
   (202, 'Desert Sparks', 2025, 1, 5001, 2, 13),
   (202, 'Desert Sparks', 2025, 1, 5001, 3, 14),
-  (202, 'Desert Sparks', 2025, 1, 5001, 4, 13),
+  (202, 'Desert Sparks', 2025, 1, 5001, 4, 11),
   (202, 'Desert Sparks', 2024, 1, 5002, 1, 13),
   (202, 'Desert Sparks', 2024, 1, 5002, 2, 13),
   (202, 'Desert Sparks', 2024, 1, 5002, 3, 13),
-  (202, 'Desert Sparks', 2024, 1, 5002, 4, 13),
+  (202, 'Desert Sparks', 2024, 1, 5002, 4, 12),
   (101, 'Harbour Hawks', 2024, 1, 5002, 1, 15),
   (101, 'Harbour Hawks', 2024, 1, 5002, 2, 15),
   (101, 'Harbour Hawks', 2024, 1, 5002, 3, 15),
-  (101, 'Harbour Hawks', 2024, 1, 5002, 4, 16)
+  (101, 'Harbour Hawks', 2024, 1, 5002, 4, 14)
 ) AS fixture(
   squad_id, squad_name, season, round_number, match_id, period, quarter_goals
 );
@@ -202,5 +236,127 @@ INSERT INTO team_match_stats (
 SELECT squad_id, match_id, season, round_number, squad_name, stat, SUM(value_number)
 FROM team_period_stats
 GROUP BY squad_id, match_id, season, round_number, squad_name, stat;
+
+CREATE TABLE international_matches (
+  match_id integer PRIMARY KEY,
+  season integer NOT NULL,
+  round_number integer NOT NULL,
+  game_number integer NOT NULL,
+  competition_name text,
+  match_type text,
+  match_status text NOT NULL,
+  home_squad_id integer NOT NULL,
+  home_squad_name text NOT NULL,
+  away_squad_id integer NOT NULL,
+  away_squad_name text NOT NULL,
+  home_score integer,
+  away_score integer,
+  local_start_time timestamptz NOT NULL,
+  utc_start_time timestamptz NOT NULL
+);
+
+CREATE TABLE international_teams (
+  squad_id integer PRIMARY KEY,
+  squad_name text NOT NULL,
+  squad_nickname text,
+  squad_code text
+);
+
+CREATE TABLE international_players (
+  player_id integer PRIMARY KEY,
+  firstname text NOT NULL,
+  surname text NOT NULL,
+  short_display_name text,
+  player_name text NOT NULL,
+  canonical_name text NOT NULL,
+  search_name text NOT NULL
+);
+
+CREATE TABLE international_player_match_stats (
+  player_id integer NOT NULL,
+  match_id integer NOT NULL,
+  squad_id integer NOT NULL,
+  season integer NOT NULL,
+  squad_name text NOT NULL,
+  stat text NOT NULL,
+  match_value numeric NOT NULL,
+  PRIMARY KEY (player_id, match_id, stat)
+);
+
+CREATE TABLE international_player_match_participation (
+  player_id integer NOT NULL,
+  match_id integer NOT NULL,
+  squad_id integer NOT NULL,
+  season integer NOT NULL,
+  starting_position_code varchar(5),
+  current_position_code varchar(5),
+  quarters_played integer,
+  minutes_played numeric,
+  created_at timestamp DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (player_id, match_id)
+);
+
+INSERT INTO international_teams (squad_id, squad_name, squad_nickname, squad_code) VALUES
+  (901, 'Australian Diamonds', 'Diamonds', 'AUS'),
+  (902, 'New Zealand', 'Silver Ferns', 'NZL'),
+  (903, 'England', 'Vitality Roses', 'ENG');
+
+INSERT INTO international_players (player_id, firstname, surname, short_display_name, player_name, canonical_name, search_name) VALUES
+  (9010, 'Liz', 'Watson', 'L. Watson', 'Liz Watson', 'Liz Watson', 'lizwatson'),
+  (9012, 'Mia', 'Reserve', 'M. Reserve', 'Mia Reserve', 'Mia Reserve', 'miareserve'),
+  (9013, 'Nina', 'Unknown', 'N. Unknown', 'Nina Unknown', 'Nina Unknown', 'ninaunknown'),
+  (9014, 'Legacy', 'Player', 'L. Player', 'Legacy Player', 'Legacy Player', 'legacyplayer');
+
+INSERT INTO international_matches (
+  match_id, season, round_number, game_number, competition_name, match_type, match_status,
+  home_squad_id, home_squad_name, away_squad_id, away_squad_name,
+  home_score, away_score, local_start_time, utc_start_time
+) VALUES
+  (8801, 2022, 1, 1, 'Constellation Cup', 'international', 'complete', 901, 'Australian Diamonds', 902, 'New Zealand', 65, 60, '2022-10-12T19:00:00+10:00', '2022-10-12T09:00:00Z'),
+  (8802, 2023, 1, 1, 'Netball World Cup', 'international', 'complete', 901, 'Australian Diamonds', 903, 'England', 70, 65, '2023-08-05T19:00:00+10:00', '2023-08-05T09:00:00Z'),
+  (8803, 2024, 1, 1, 'Constellation Cup', 'international', 'complete', 901, 'Australian Diamonds', 902, 'New Zealand', 72, 69, '2024-10-12T19:00:00+10:00', '2024-10-12T09:00:00Z');
+
+INSERT INTO international_player_match_stats (player_id, match_id, squad_id, season, squad_name, stat, match_value) VALUES
+  (9010, 8801, 901, 2022, 'Australian Diamonds', 'netPoints', 99),
+  (9010, 8802, 901, 2023, 'Australian Diamonds', 'netPoints', 101),
+  (9010, 8803, 901, 2024, 'Australian Diamonds', 'netPoints', 110),
+  (9010, 8801, 901, 2022, 'Australian Diamonds', 'goals', 45),
+  (9010, 8802, 901, 2023, 'Australian Diamonds', 'goals', 50),
+  (9010, 8803, 901, 2024, 'Australian Diamonds', 'goals', 48);
+
+INSERT INTO international_player_match_participation (player_id, match_id, squad_id, season, quarters_played, minutes_played) VALUES
+  (9010, 8801, 901, 2022, NULL, 60),
+  (9010, 8802, 901, 2023, 4, NULL),
+  (9010, 8803, 901, 2024, 4, 60);
+
+-- Reserves and unknown participation can have zero-valued stats; a player who played can too.
+INSERT INTO international_matches
+SELECT n, 2023, 2, n, 'Netball World Cup', 'international', 'complete',
+  901, 'Australian Diamonds', 903, 'England', 40, 39, '2023-08-06', '2023-08-06'
+FROM generate_series(8810, 8815) n;
+INSERT INTO international_player_match_stats (player_id, match_id, squad_id, season, squad_name, stat, match_value)
+SELECT 9010, n, 901, 2023, 'Australian Diamonds', 'netPoints', 0 FROM generate_series(8810, 8815) n;
+INSERT INTO international_player_match_participation (player_id, match_id, squad_id, season, quarters_played, minutes_played) VALUES
+  (9010, 8810, 901, 2023, 0, 0),
+  (9010, 8811, 901, 2023, NULL, NULL),
+  (9010, 8813, 901, 2023, 1, 0),
+  (9010, 8814, 901, 2023, 0, NULL),
+  (9010, 8815, 901, 2023, NULL, 0),
+  (9012, 8810, 901, 2023, 0, 0),
+  (9013, 8811, 901, 2023, NULL, NULL);
+INSERT INTO international_player_match_stats (player_id, match_id, squad_id, season, squad_name, stat, match_value) VALUES
+  (9012, 8810, 901, 2023, 'Australian Diamonds', 'netPoints', 0),
+  (9013, 8811, 901, 2023, 'Australian Diamonds', 'netPoints', 0);
+-- Liz has no participation record for 8812; Legacy Player played but the old
+-- zero-filled stat rows have no verified playerStats provenance.
+INSERT INTO international_player_match_participation (player_id, match_id, squad_id, season, quarters_played, minutes_played)
+VALUES (9014, 8812, 901, 2023, 4, 60);
+INSERT INTO international_player_match_stats (player_id, match_id, squad_id, season, squad_name, stat, match_value) VALUES
+  (9014, 8812, 901, 2023, 'Australian Diamonds', 'netPoints', 0),
+  (9014, 8812, 901, 2023, 'Australian Diamonds', 'intercepts', 0),
+  (9014, 8812, 901, 2023, 'Australian Diamonds', 'goals', 999);
+ALTER TABLE international_matches ADD COLUMN player_stats_source text;
+UPDATE international_matches SET player_stats_source = 'playerStats'
+WHERE match_id IN (8801, 8802, 8803, 8810, 8811, 8813, 8814, 8815);
 
 COMMIT;
