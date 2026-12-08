@@ -49,6 +49,11 @@ try {
   assert.match(queryHtml, /styles-query\.[a-f0-9]{10}\.css/);
   assert.match(internationalHtml, /styles-international\.[a-f0-9]{10}\.css/);
   assert.match(playerHtml, /player-shared\.[a-f0-9]{10}\.js/);
+  for (const page of ['international/index.html', 'international/player/index.html', 'international/players/index.html', 'international/compare/index.html']) {
+    const html = await readFile(path.join(tempRoot, 'dist', page), 'utf8');
+    assert.match(html, /verified/i, `${page} must disclose verified-only coverage`);
+    assert.match(html, /coverage may be incomplete/i, `${page} must disclose incomplete coverage`);
+  }
 
   const { filename: coreName, content: coreBuffer } = await fingerprintedFile('styles.css', 'index.html');
   const queryName = assetName(queryHtml, 'styles-query');

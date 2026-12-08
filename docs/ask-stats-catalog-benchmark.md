@@ -68,17 +68,17 @@ CREATE TABLE player_match_stats (stat text, match_value numeric);
 CREATE TABLE team_match_stats (stat text, match_value numeric);
 CREATE TABLE international_players (LIKE players);
 CREATE TABLE international_teams (LIKE teams);
-CREATE TABLE international_matches (season integer, match_status text, competition_name text);
-CREATE TABLE international_player_match_stats (LIKE player_match_stats);
+CREATE TABLE international_matches (match_id integer, season integer, match_status text, competition_name text, home_squad_id integer, away_squad_id integer, player_stats_source text);
+CREATE TABLE international_player_match_stats (stat text, match_value numeric, match_id integer, season integer, squad_id integer);
 INSERT INTO players SELECT (n % 200) + 1, 'Player ' || ((n % 200) + 1), 'Player ' || ((n % 200) + 1), 'P' || ((n % 200) + 1) FROM generate_series(1, :n) n;
 INSERT INTO player_aliases SELECT n, 'Former Player ' || n, 'formerplayer' || n FROM generate_series(1, 200) n;
 INSERT INTO international_players SELECT * FROM players;
 INSERT INTO teams SELECT n, 'Team ' || n, 'T' || n, 'Side ' || n FROM generate_series(1, 8) n;
 INSERT INTO international_teams SELECT * FROM teams;
 INSERT INTO matches SELECT 2017 + n % 10, 50, 45, 'complete' FROM generate_series(1, 40) n;
-INSERT INTO international_matches SELECT 2017 + n % 10, 'complete', 'Competition ' || (n % 3) FROM generate_series(1, 40) n;
+INSERT INTO international_matches SELECT n, 2017 + n % 10, 'complete', 'Competition ' || (n % 3), 1, 2, 'playerStats' FROM generate_series(1, 40) n;
 INSERT INTO player_match_stats SELECT 'stat' || (n % 10), n % 100 FROM generate_series(1, :n) n;
-INSERT INTO international_player_match_stats SELECT * FROM player_match_stats;
+INSERT INTO international_player_match_stats SELECT 'stat' || (n % 10), n % 100, (n % 40) + 1, 2017 + ((n % 40) + 1) % 10, 1 FROM generate_series(1, :n) n;
 INSERT INTO team_match_stats SELECT 'stat' || (n % 10), n % 100 FROM generate_series(1, 1000) n;
 CREATE ROLE benchreader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
 REVOKE ALL ON DATABASE ask_catalog_bench FROM PUBLIC;
@@ -105,9 +105,9 @@ The non-empty password satisfies the API helper; this disposable cluster uses tr
 
 For integration coverage, run `R_PROFILE_USER=/dev/null Rscript scripts/test_ask_stats_catalog_benchmark.R` with DBI, RPostgres, httr, `initdb` and `pg_ctl` available. It creates its own loopback-only temporary cluster under `/tmp`, checks the SELECT-only grants, successful and failed runs, redirects, rollback, exact cold and warm EXPLAIN inputs, and watchdog cleanup. Separately from the benchmark, it runs `EXPLAIN ANALYZE` on the actual warm SQL in a read-only transaction and checks that fixture catalogue-table scans were not executed. It then stops and removes only that cluster. A random port collision fails the test; rerun it. Trust authentication exposes the fixture to local users while it runs.
 
-## Observed local run
+## Historical local run
 
-On an Apple M2 Pro with PostgreSQL 18.7 and R 4.6.2, the synthetic `N=100000` fixture above, with 200 distinct players, produced these timings over five calls per domain:
+Before international provenance filtering was added, an Apple M2 Pro with PostgreSQL 18.7 and R 4.6.2 produced these timings over five calls per domain on the earlier synthetic `N=100000` fixture. They do not measure the current query:
 
 | Domain | Cold | Warm median | Warm p95 (4 samples) |
 | --- | ---: | ---: | ---: |

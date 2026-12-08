@@ -69,7 +69,7 @@ function renderPlayers(players) {
     if (player.matches_played > 0) {
       const matchesTag = document.createElement("span");
       matchesTag.className = "tag";
-      matchesTag.textContent = `${formatNumber(player.matches_played)} matches`;
+      matchesTag.textContent = `${formatNumber(player.matches_played)} verified matches`;
       footer.appendChild(matchesTag);
     }
 

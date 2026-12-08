@@ -2786,19 +2786,21 @@ function(search = "", limit = "2000", res) {
     limit <- parse_limit(limit, default = 2000L, maximum = 2000L)
     parsed_search <- parse_search(search, name = "search")
 
-    has_stats <- has_international_player_match_stats(conn)
+    has_participation <- has_international_player_match_participation(conn) && has_international_matches(conn)
 
-    if (has_stats) {
+    if (has_participation) {
+      squad_name <- "CASE WHEN s2.squad_id = named_match.home_squad_id THEN named_match.home_squad_name ELSE named_match.away_squad_name END"
       query <- paste(
         "SELECT p.player_id, p.player_name,",
-        "  (SELECT s2.squad_name FROM international_player_match_stats s2",
+        "  (SELECT", squad_name, "FROM", international_participation_source(conn, "s2"),
+        "   JOIN international_matches named_match ON named_match.match_id = s2.match_id",
         "   WHERE s2.player_id = p.player_id",
-        "   GROUP BY s2.squad_name",
-        "   ORDER BY COUNT(DISTINCT s2.match_id) DESC",
+        "   GROUP BY", squad_name,
+        "   ORDER BY COUNT(DISTINCT s2.match_id) DESC,", squad_name,
         "   LIMIT 1) AS squad_name,",
         "  COUNT(DISTINCT s.match_id) AS matches_played",
         "FROM international_players p",
-        "LEFT JOIN international_player_match_stats s ON s.player_id = p.player_id",
+        "LEFT JOIN", international_participation_source(conn, "s"), "ON s.player_id = p.player_id",
         "WHERE 1 = 1"
       )
     } else {
@@ -2814,19 +2816,19 @@ function(search = "", limit = "2000", res) {
 
     if (!is.null(parsed_search)) {
       params$search_pattern <- paste0("%", parsed_search, "%")
-      query <- paste(query, if (has_stats) "AND p.search_name LIKE ?search_pattern"
+      query <- paste(query, if (has_participation) "AND p.search_name LIKE ?search_pattern"
                              else "AND search_name LIKE ?search_pattern")
     }
 
-    if (has_stats) {
+    if (has_participation) {
       query <- paste(query, "GROUP BY p.player_id, p.player_name")
     }
 
-    order_col <- if (has_stats) "p.player_name" else "player_name"
+    order_col <- if (has_participation) "p.player_name" else "player_name"
     query <- paste(query, sprintf("ORDER BY %s LIMIT ?limit", order_col))
     params$limit <- limit
 
-    json_success(res, list(players = query_rows(conn, query, params)))
+    json_success(res, list(players = query_rows(conn, query, params), coverage_note = jsonlite::unbox(international_player_coverage_note)))
   }, error = function(error) {
     handle_request_error(error, res)
   })
@@ -2902,14 +2904,14 @@ function(type = "player", stat = "points", seasons = "", competitions = "", stat
         stat_mode = parsed_stat_mode, ranking = parsed_ranking,
         competition_names = parsed_competitions
       )
-      json_success(res, list(type = "player", stat = stat, stat_mode = parsed_stat_mode, ranking = parsed_ranking, leaders = leaders))
+      json_success(res, list(type = "player", stat = stat, stat_mode = parsed_stat_mode, ranking = parsed_ranking, leaders = leaders, coverage_note = jsonlite::unbox(international_player_coverage_note)))
     } else if (identical(type, "team")) {
       leaders <- fetch_international_team_leaders(
         conn, seasons = parsed_seasons, stat = stat, limit = limit,
         stat_mode = parsed_stat_mode, ranking = parsed_ranking,
         competition_names = parsed_competitions
       )
-      json_success(res, list(type = "team", stat = stat, stat_mode = parsed_stat_mode, ranking = parsed_ranking, leaders = leaders))
+      json_success(res, list(type = "team", stat = stat, stat_mode = parsed_stat_mode, ranking = parsed_ranking, leaders = leaders, coverage_note = jsonlite::unbox(international_player_coverage_note)))
     } else {
       stop("type must be 'player' or 'team'.", call. = FALSE)
     }
@@ -2953,7 +2955,7 @@ function(seasons = "", stat = "points", stat_mode = "total", competitions = "", 
       stat = stat,
       competition_names = parsed_competitions
     )
-    json_success(res, list(data = apply_metric_value(rows, parsed_stat_mode)))
+    json_success(res, list(data = apply_metric_value(rows, parsed_stat_mode), coverage_note = jsonlite::unbox(international_player_coverage_note)))
   }, error = function(error) {
     handle_request_error(error, res)
   })
@@ -2991,7 +2993,7 @@ function(seasons = "", stat = "points", stat_mode = "total", ranking = "highest"
       limit = limit,
       competition_names = parsed_competitions
     )
-    json_success(res, list(data = apply_metric_value(rows, parsed_stat_mode)))
+    json_success(res, list(data = apply_metric_value(rows, parsed_stat_mode), coverage_note = jsonlite::unbox(international_player_coverage_note)))
   }, error = function(error) {
     handle_request_error(error, res)
   })
@@ -3029,7 +3031,7 @@ function(seasons = "", stat = "points", stat_mode = "total", ranking = "highest"
       limit = limit,
       competition_names = parsed_competitions
     )
-    json_success(res, list(data = apply_metric_value(rows, parsed_stat_mode)))
+    json_success(res, list(data = apply_metric_value(rows, parsed_stat_mode), coverage_note = jsonlite::unbox(international_player_coverage_note)))
   }, error = function(error) {
     handle_request_error(error, res)
   })

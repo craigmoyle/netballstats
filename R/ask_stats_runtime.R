@@ -65,7 +65,11 @@ load_ask_stats_catalog <- function(conn, domain, context = NULL) {
       "UNION SELECT DISTINCT 'team', squad_id::text, squad_name, squad_code, NULL::integer, NULL::text, NULL::text FROM international_teams",
       "UNION SELECT DISTINCT 'team', squad_id::text, squad_name, squad_nickname, NULL::integer, NULL::text, NULL::text FROM international_teams",
       "UNION SELECT DISTINCT 'season', NULL::text, NULL::text, NULL::text, season, NULL::text, NULL::text FROM international_matches WHERE match_status = 'complete'",
-      "UNION SELECT DISTINCT 'player_stat', NULL::text, NULL::text, NULL::text, NULL::integer, stat, NULL::text FROM international_player_match_stats WHERE match_value IS NOT NULL",
+      paste("UNION SELECT DISTINCT 'player_stat', NULL::text, NULL::text, NULL::text, NULL::integer, stats.stat, NULL::text",
+            "FROM international_player_match_stats stats JOIN international_matches m ON m.match_id = stats.match_id",
+            "WHERE stats.match_value IS NOT NULL AND m.match_status = 'complete' AND m.season = stats.season",
+            "AND to_jsonb(m)->>'player_stats_source' = 'playerStats'",
+            "AND (stats.squad_id = m.home_squad_id OR stats.squad_id = m.away_squad_id)"),
       "UNION SELECT DISTINCT 'competition', NULL::text, competition_name, NULL::text, season, NULL::text, competition_name FROM international_matches WHERE competition_name IS NOT NULL AND match_status = 'complete'"
     )
   }
