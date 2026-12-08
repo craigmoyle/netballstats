@@ -1,0 +1,94 @@
+name: Deploy Stats Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Validate the bundle or deploy it
+        required: true
+        type: choice
+        options: [check, deploy]
+        default: check
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stats-production-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Check deployment inputs
+        env:
+          STATS_PRIMARY_DOMAIN: ${{ vars.STATS_PRIMARY_DOMAIN }}
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_SSH_USER: ${{ vars.VPS_SSH_USER }}
+          VPS_HOST_KEY: ${{ secrets.VPS_HOST_KEY }}
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          POSTGRES_ADMIN_PASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
+          STATS_DB_OWNER_PASSWORD: ${{ secrets.STATS_DB_OWNER_PASSWORD }}
+          STATS_API_DB_PASSWORD: ${{ secrets.STATS_API_DB_PASSWORD }}
+          STATS_TELEMETRY_WRITER_PASSWORD: ${{ secrets.STATS_TELEMETRY_WRITER_PASSWORD }}
+          STATS_TELEMETRY_REPORT_PASSWORD: ${{ secrets.STATS_TELEMETRY_REPORT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in STATS_PRIMARY_DOMAIN VPS_HOST VPS_SSH_USER VPS_HOST_KEY VPS_SSH_PRIVATE_KEY POSTGRES_ADMIN_PASSWORD STATS_DB_OWNER_PASSWORD STATS_API_DB_PASSWORD STATS_TELEMETRY_WRITER_PASSWORD STATS_TELEMETRY_REPORT_PASSWORD; do
+            [[ -n "${!name}" ]] || { echo "Missing production environment value: $name" >&2; exit 1; }
+          done
+          [[ "$STATS_PRIMARY_DOMAIN" == statsball.net ]] || { echo 'STATS_PRIMARY_DOMAIN must be statsball.net.' >&2; exit 1; }
+
+      - name: Build deployment bundle
+        env:
+          STATS_PRIMARY_DOMAIN: ${{ vars.STATS_PRIMARY_DOMAIN }}
+          POSTGRES_ADMIN_PASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
+          STATS_DB_OWNER_PASSWORD: ${{ secrets.STATS_DB_OWNER_PASSWORD }}
+          STATS_API_DB_PASSWORD: ${{ secrets.STATS_API_DB_PASSWORD }}
+          STATS_TELEMETRY_WRITER_PASSWORD: ${{ secrets.STATS_TELEMETRY_WRITER_PASSWORD }}
+          STATS_TELEMETRY_REPORT_PASSWORD: ${{ secrets.STATS_TELEMETRY_REPORT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          bundle=$(mktemp -d)
+          mkdir "$bundle/source"
+          git archive HEAD | tar -x -C "$bundle/source"
+          printf '%s\n' '${{ inputs.mode }}' > "$bundle/deploy-mode"
+          git rev-parse HEAD > "$bundle/commit"
+          umask 077
+          {
+            printf 'STATS_PRIMARY_DOMAIN=%s\n' "$STATS_PRIMARY_DOMAIN"
+            printf 'POSTGRES_ADMIN_PASSWORD=%s\n' "$POSTGRES_ADMIN_PASSWORD"
+            printf 'STATS_DB_OWNER_PASSWORD=%s\n' "$STATS_DB_OWNER_PASSWORD"
+            printf 'STATS_API_DB_PASSWORD=%s\n' "$STATS_API_DB_PASSWORD"
+            printf 'STATS_TELEMETRY_WRITER_PASSWORD=%s\n' "$STATS_TELEMETRY_WRITER_PASSWORD"
+            printf 'STATS_TELEMETRY_REPORT_PASSWORD=%s\n' "$STATS_TELEMETRY_REPORT_PASSWORD"
+          } > "$bundle/stats.env"
+          bash -n "$bundle/source/deploy/vps/deploy.sh" "$bundle/source/deploy/vps/github-deploy-receiver.sh"
+          docker compose --env-file "$bundle/stats.env" -f "$bundle/source/deploy/vps/compose.yaml" --profile jobs config -q
+          tar -cz -C "$bundle" . > "$RUNNER_TEMP/stats-production-deployment.tar.gz"
+
+      - name: Send deployment to VPS
+        env:
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_SSH_USER: ${{ vars.VPS_SSH_USER }}
+          VPS_HOST_KEY: ${{ secrets.VPS_HOST_KEY }}
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m 700 "$RUNNER_TEMP/ssh"
+          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/ssh/deploy-key"
+          printf '%s\n' "$VPS_HOST_KEY" > "$RUNNER_TEMP/ssh/known_hosts"
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" \
+            -o ConnectTimeout=10 -i "$RUNNER_TEMP/ssh/deploy-key" \
+            "$VPS_SSH_USER@$VPS_HOST" < "$RUNNER_TEMP/stats-production-deployment.tar.gz"
+          rm -rf "$RUNNER_TEMP/ssh" "$RUNNER_TEMP/stats-production-deployment.tar.gz"

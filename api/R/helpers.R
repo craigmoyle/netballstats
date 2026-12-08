@@ -5,6 +5,13 @@ repo_root <- function() {
   )
 }
 
+if (!exists("validate_query_contract", mode = "function")) {
+  source(file.path(repo_root(), "R", "query_contract.R"), local = TRUE)
+}
+if (!exists("calculate_player_fantasy_scoring_points", mode = "function")) {
+  source(file.path(repo_root(), "R", "scoring.R"), local = TRUE)
+}
+
 resolve_request_client_key <- function(raw_forwarded, remote_addr) {
   if (is.null(raw_forwarded) || length(raw_forwarded) == 0L || all(is.na(raw_forwarded))) {
     raw_forwarded <- ""
@@ -121,6 +128,10 @@ canonical_team_query_stat <- function(stat) {
 }
 
 QUERY_STAT_DEFINITIONS <- list(
+  points = list(
+    label = "Points",
+    aliases = c("points", "pts")
+  ),
   goals = list(
     label = "Goals",
     aliases = c("goals", "scored", "score", "goal total", "goal totals")
@@ -297,7 +308,7 @@ json_success <- function(res, data) {
 
 json_error <- function(res, status, message) {
   res$status <- status
-  list(error = message)
+  list(error = jsonlite::unbox(as.character(message)[[1]]))
 }
 
 parse_optional_int <- function(value, name, minimum = NULL, maximum = NULL) {
@@ -1662,26 +1673,6 @@ build_player_match_query <- function(stat, seasons = NULL, player_id = NULL, opp
   list(query = query, params = params)
 }
 
-# Generic helper: check whether a DB table exists, caching both TRUE and FALSE
-# for the process lifetime (tables don't appear/disappear mid-process in production).
-# For tables that may not yet exist at startup (e.g. scoreflow), use
-# cache_table_exists_once() instead — it only caches TRUE so a transient miss
-# during a rolling deploy does not permanently disable an endpoint.
-# @param conn DBI connection
-# @param table_name Name of the table to probe
-# @param option_key Full getOption() key, e.g. "netballstats.pms_available"
-# @return Logical: TRUE if the table exists, FALSE otherwise
-cache_table_exists <- function(conn, table_name, option_key) {
-  cached <- getOption(option_key)
-  if (!is.null(cached)) return(isTRUE(cached))
-  result <- isTRUE(tryCatch(
-    DBI::dbExistsTable(conn, table_name),
-    error = function(e) FALSE
-  ))
-  options(setNames(list(result), option_key))
-  result
-}
-
 # Variant of cache_table_exists that only caches a TRUE result.
 # Use for tables that may not exist during a rolling deploy but will not
 # disappear once confirmed present (FALSE is never cached so re-checking is
@@ -1698,7 +1689,7 @@ cache_table_exists_once <- function(conn, table_name, option_key) {
 
 # Returns TRUE when player_match_stats is available in the connected database.
 # The table is created by build_database.R; older DB builds won't have it.
-has_player_match_stats        <- function(conn) cache_table_exists(conn, "player_match_stats",        "netballstats.pms_available")
+has_player_match_stats        <- function(conn) cache_table_exists_once(conn, "player_match_stats",        "netballstats.pms_available")
 
 # TRUE once player_match_stats contains synthesised 'points' rows from build_database.R.
 has_player_points_stat <- function(conn) {
@@ -1717,13 +1708,13 @@ has_player_points_stat <- function(conn) {
   }
   result
 }
-has_player_match_positions    <- function(conn) cache_table_exists(conn, "player_match_positions",    "netballstats.pmp_available")
-has_player_match_participation <- function(conn) cache_table_exists(conn, "player_match_participation", "netballstats.pmpart_available")
+has_player_match_positions    <- function(conn) cache_table_exists_once(conn, "player_match_positions",    "netballstats.pmp_available")
+has_player_match_participation <- function(conn) cache_table_exists_once(conn, "player_match_participation", "netballstats.pmpart_available")
 # Returns TRUE when team_match_stats is available in the connected database.
 # The table is created by build_database.R; older DB builds won't have it.
-has_team_match_stats           <- function(conn) cache_table_exists(conn, "team_match_stats",           "netballstats.tms_available")
-has_home_venue_impact_rows     <- function(conn) cache_table_exists(conn, "home_venue_impact_rows",     "netballstats.hvir_available")
-has_home_venue_breakdown_rows  <- function(conn) cache_table_exists(conn, "home_venue_breakdown_rows",  "netballstats.hvbr_available")
+has_team_match_stats           <- function(conn) cache_table_exists_once(conn, "team_match_stats",           "netballstats.tms_available")
+has_home_venue_impact_rows     <- function(conn) cache_table_exists_once(conn, "home_venue_impact_rows",     "netballstats.hvir_available")
+has_home_venue_breakdown_rows  <- function(conn) cache_table_exists_once(conn, "home_venue_breakdown_rows",  "netballstats.hvbr_available")
 
 # Maps a Champion Data startingPositionCode to a broad positional group.
 # GS/GA are Shooters; WA/C/WD are Midcourt; GD/GK are Defenders.
@@ -1891,26 +1882,10 @@ build_record_query <- function(stat, subject_type = c("player", "team"), season 
 
   if (identical(stat, "points")) {
     if (identical(subject_type, "player")) {
-      record_row <- tryCatch({
-        query_rows(
-          conn,
-          paste0(
-            "SELECT pms1.player_id, players.canonical_name AS player_name,",
-            " pms1.squad_name, ", opponent_name_sql("pms1.squad_id"), " AS opponent,",
-            " pms1.season, pms1.round_number, pms1.match_id, matches.local_start_time,",
-            " COALESCE(pms1.match_value, 0) + 2 * COALESCE(pms2.match_value, 0) AS total_value",
-            " FROM player_match_stats pms1",
-            " LEFT JOIN player_match_stats pms2",
-            "   ON pms1.player_id = pms2.player_id AND pms1.match_id = pms2.match_id AND pms2.stat = 'goal2'",
-            " INNER JOIN players ON players.player_id = pms1.player_id",
-            " INNER JOIN matches ON matches.match_id = pms1.match_id",
-            " WHERE pms1.stat = 'goal1'",
-            if (!is.null(season)) " AND pms1.season = ?season" else "",
-            " ORDER BY total_value DESC LIMIT 1"
-          ),
-          if (!is.null(season)) list(season = as.integer(season)) else list()
-        )
-      }, error = function(e) data.frame())
+      record_row <- tryCatch(
+        fetch_player_points_high(conn, seasons = season, ranking = "highest", limit = 1L),
+        error = function(e) data.frame()
+      )
     } else {
       record_row <- tryCatch({
         query_rows(
@@ -2067,27 +2042,43 @@ build_record_query <- function(stat, subject_type = c("player", "team"), season 
   context_rows <- if (identical(stat, "points")) {
     if (identical(subject_type, "player")) {
       tryCatch({
-        query_rows(
-          conn,
-          paste0(
-            "WITH all_scored AS (",
-            " SELECT pms1.player_id, players.canonical_name AS player_name,",
-            " pms1.squad_name,",
-            " COALESCE(pms1.match_value, 0) + 2 * COALESCE(pms2.match_value, 0) AS total_value,",
-            " pms1.season, pms1.round_number, pms1.match_id, matches.local_start_time,",
-            " RANK() OVER (ORDER BY COALESCE(pms1.match_value, 0) + 2 * COALESCE(pms2.match_value, 0) DESC) AS rank",
-            " FROM player_match_stats pms1",
-            " LEFT JOIN player_match_stats pms2",
-            "   ON pms1.player_id = pms2.player_id AND pms1.match_id = pms2.match_id AND pms2.stat = 'goal2'",
-            " INNER JOIN players ON players.player_id = pms1.player_id",
-            " INNER JOIN matches ON matches.match_id = pms1.match_id",
-            " WHERE pms1.stat = 'goal1'",
-            ")",
-            " SELECT * FROM all_scored", season_filter,
-            " ORDER BY total_value DESC LIMIT 10"
-          ),
-          season_params
-        )
+        if (has_player_points_stat(conn)) {
+          query_rows(
+            conn,
+            paste0(
+              "WITH all_scored AS (",
+              " SELECT pms.player_id, players.canonical_name AS player_name, pms.squad_name,",
+              " pms.match_value AS total_value, pms.season, pms.round_number, pms.match_id, matches.local_start_time,",
+              " RANK() OVER (ORDER BY pms.match_value DESC) AS rank",
+              " FROM player_match_stats pms",
+              " INNER JOIN players ON players.player_id = pms.player_id",
+              " INNER JOIN matches ON matches.match_id = pms.match_id",
+              " WHERE pms.stat = 'points'",
+              ") SELECT * FROM all_scored", season_filter,
+              " ORDER BY total_value DESC LIMIT 10"
+            ),
+            season_params
+          )
+        } else {
+          query_rows(
+            conn,
+            paste0(
+              "WITH all_scored AS (",
+              " SELECT pms1.player_id, players.canonical_name AS player_name, pms1.squad_name,",
+              " COALESCE(pms1.match_value, 0) + 2 * COALESCE(pms2.match_value, 0) AS total_value,",
+              " pms1.season, pms1.round_number, pms1.match_id, matches.local_start_time,",
+              " RANK() OVER (ORDER BY COALESCE(pms1.match_value, 0) + 2 * COALESCE(pms2.match_value, 0) DESC) AS rank",
+              " FROM player_match_stats pms1",
+              " LEFT JOIN player_match_stats pms2 ON pms1.player_id = pms2.player_id AND pms1.match_id = pms2.match_id AND pms2.stat = 'goal2'",
+              " INNER JOIN players ON players.player_id = pms1.player_id",
+              " INNER JOIN matches ON matches.match_id = pms1.match_id",
+              " WHERE pms1.stat = 'goal1'",
+              ") SELECT * FROM all_scored", season_filter,
+              " ORDER BY total_value DESC LIMIT 10"
+            ),
+            season_params
+          )
+        }
       }, error = function(e) data.frame())
     } else {
       tryCatch({
@@ -3930,7 +3921,9 @@ build_round_preview_payload <- function(conn, season = NULL) {
     return(NULL)
   }
 
-  cache_key <- build_round_summary_cache_key(matches, season_value, round_value, competition_phase)
+  cache_key <- build_round_summary_cache_key(
+    matches, season_value, round_value, competition_phase, archive_data_revision(conn)
+  )
   cached <- .round_preview_cache[[cache_key]]
   if (!is.null(cached) && as.numeric(difftime(Sys.time(), cached$ts, units = "secs")) < .round_cache_ttl_secs) {
     return(cached$payload)
@@ -4313,7 +4306,7 @@ fetch_preview_fantasy_watch <- function(conn, squad_id, seasons) {
     "  SELECT pms.player_id, players.canonical_name,",
     "    COUNT(DISTINCT pms.match_id) AS games,",
     "    SUM(CASE WHEN pms.stat = 'quartersPlayed'        THEN pms.match_value ELSE 0 END) AS total_quarters,",
-    "    SUM(CASE WHEN pms.stat = 'goal1'                 THEN pms.match_value ELSE 0 END) AS total_goal1,",
+    "    SUM(CASE WHEN pms.stat = 'points'                THEN pms.match_value ELSE 0 END) AS total_points,",
     "    SUM(CASE WHEN pms.stat = 'goal2'                 THEN pms.match_value ELSE 0 END) AS total_goal2,",
     "    SUM(CASE WHEN pms.stat = 'offensiveRebounds'     THEN pms.match_value ELSE 0 END) AS total_off_reb,",
     "    SUM(CASE WHEN pms.stat = 'feeds'                 THEN pms.match_value ELSE 0 END) AS total_feeds,",
@@ -4335,7 +4328,7 @@ fetch_preview_fantasy_watch <- function(conn, squad_id, seasons) {
     "SELECT canonical_name,",
     "  ROUND(",
     "    games * 10.0 + total_quarters * 5.0",
-    "    + total_goal1 * 2.0 + total_goal2 * 6.0",
+    "    + total_points * 2.0 + total_goal2 * 4.0",
     "    + total_off_reb * 4.0 + total_feeds * 2.0",
     "    + total_cpr * 1.0 + total_spr * 1.0",
     "    + total_gain * 6.0 + total_intercepts * 8.0",
@@ -4382,7 +4375,14 @@ round_summary_cache_fragment <- function(value) {
   as.character(value[[1]])
 }
 
-build_round_summary_cache_key <- function(matches, season, round_number, competition_phase = "") {
+archive_data_revision <- function(conn) {
+  tryCatch(
+    as.character(query_rows(conn, "SELECT value FROM metadata WHERE key = 'refreshed_at' LIMIT 1")$value[[1]] %||% ""),
+    error = function(e) ""
+  )
+}
+
+build_round_summary_cache_key <- function(matches, season, round_number, competition_phase = "", data_revision = "") {
   round_snapshot <- vapply(seq_len(nrow(matches)), function(index) {
     paste(
       round_summary_cache_fragment(matches$match_id[index]),
@@ -4403,6 +4403,8 @@ build_round_summary_cache_key <- function(matches, season, round_number, competi
     "_",
     as.character(competition_phase %||% ""),
     "_",
+    as.character(data_revision %||% ""),
+    "_",
     paste(round_snapshot, collapse = ";")
   )
 }
@@ -4422,7 +4424,9 @@ build_round_summary_payload <- function(conn, season = NULL, round = NULL) {
     return(NULL)
   }
 
-  cache_key <- build_round_summary_cache_key(matches, season_value, round_value, competition_phase)
+  cache_key <- build_round_summary_cache_key(
+    matches, season_value, round_value, competition_phase, archive_data_revision(conn)
+  )
   cached <- .round_summary_cache[[cache_key]]
   if (!is.null(cached) && as.numeric(difftime(Sys.time(), cached$ts, units = "secs")) < .round_cache_ttl_secs) {
     return(cached$payload)
@@ -5097,6 +5101,7 @@ match_result_value_sql <- function(stat, table_alias = "hvir") {
       " = 0 THEN 1 ELSE 0 END"
     ),
     draws = col("draw"),
+    points = col("team_score"),
     pointsAgainst = col("opponent_score"),
     stop(sprintf("Unsupported match-derived stat: %s", stat), call. = FALSE)
   )
@@ -6237,7 +6242,7 @@ NWAR_REPLACEMENT_PERCENTILE <- 0.15
 # the aggregate only scans the relevant rows — roughly 16 of the ~50+ stat
 # types stored in player_match_stats — reducing scan width by ~70%.
 NWAR_STAT_KEYS <- c(
-  "goal1", "goal2", "goals",
+  "points", "goal2",
   "offensiveRebounds", "defensiveRebounds",
   "feeds", "centrePassReceives", "secondPhaseReceive",
   "gain", "intercepts", "deflections", "pickups",
@@ -6286,10 +6291,8 @@ build_nwar_query <- function(conn, seasons, team_id, min_games) {
     "SELECT stats.player_id, players.canonical_name AS player_name, MAX(stats.squad_name) AS squad_name,",
     "COUNT(DISTINCT stats.season) AS seasons_played,",
     paste0("COUNT(DISTINCT ", games_played_expr, ") AS games_played,"),
-    "SUM(CASE WHEN stats.stat = 'goal1' THEN stats.match_value ELSE 0 END) AS total_goal1,",
+    "SUM(CASE WHEN stats.stat = 'points' THEN stats.match_value ELSE 0 END) AS total_points,",
     "SUM(CASE WHEN stats.stat = 'goal2' THEN stats.match_value ELSE 0 END) AS total_goal2,",
-    "SUM(CASE WHEN stats.stat = 'goals' THEN stats.match_value ELSE 0 END) AS total_goals_legacy,",
-    "MAX(CASE WHEN stats.stat = 'goal1' THEN 1 ELSE 0 END) AS has_goal1_data,",
     "SUM(CASE WHEN stats.stat = 'offensiveRebounds' THEN stats.match_value ELSE 0 END) AS total_off_reb,",
     "SUM(CASE WHEN stats.stat = 'defensiveRebounds' THEN stats.match_value ELSE 0 END) AS total_def_reb,",
     "SUM(CASE WHEN stats.stat = 'feeds' THEN stats.match_value ELSE 0 END) AS total_feeds,",
@@ -6490,15 +6493,9 @@ fetch_nwar_rows <- function(conn, seasons = NULL, team_id = NULL, min_games = 5L
 
   fantasy_score <-
     court_time_pts +
-    # For 2020+ seasons use goal1 (1-pt) and goal2 (2-pt super shots).
-    # For pre-2020 seasons (ANZ Championship, Super Netball 2017-2019) only
-    # the legacy 'goals' stat exists; treat each goal as 2 pts.
-    ifelse(
-      as.integer(all_rows$has_goal1_data) == 1L,
-      as.numeric(all_rows$total_goal1) * 2.0 +
-        as.numeric(all_rows$total_goal2) * 6.0,
-      as.numeric(all_rows$total_goals_legacy) * 2.0
-    ) +
+    # Materialized points normalise legacy goals and modern goal1 + 2*goal2.
+    # Super shots receive their additional four-point fantasy bonus separately.
+    calculate_player_fantasy_scoring_points(all_rows$total_points, all_rows$total_goal2) +
     as.numeric(all_rows$total_off_reb)      *  4.0 +
     as.numeric(all_rows$total_feeds)        *  2.0 +
     as.numeric(all_rows$total_cpr)          * cpr_mult +
@@ -7248,63 +7245,28 @@ build_combination_query <- function(filters, logical_operator = "AND", season = 
   }
   filters <- validation_result$filters
 
-  # Build WHERE clause conditions for each filter
-  where_conditions <- character(length(filters))
   params <- list()
+  stat_selects <- character(length(filters))
+  having_conditions <- character(length(filters))
+  score_parts <- character(length(filters))
 
   for (i in seq_along(filters)) {
     f <- filters[[i]]
-    stat_key <- tolower(f$stat)
-
-    # Build stat expression (handle "goals" as goal1 + 2*goal2)
-    if (identical(stat_key, "goals")) {
-      stat_expr <- build_goals_stat_expression("pms1", "pms2")
-    } else {
-      stat_expr <- "pms.match_value"
-    }
-
-    # Build condition
-    param_name <- sprintf("threshold_%d", i)
-    where_conditions[[i]] <- sprintf("%s %s ?%s", stat_expr, f$operator, param_name)
-    params[[param_name]] <- f$threshold
+    source_stat <- if (identical(f$stat, "goals")) "points" else f$stat
+    stat_param <- sprintf("stat_%d", i)
+    threshold_param <- sprintf("threshold_%d", i)
+    value_column <- sprintf("filter_%d", i)
+    params[[stat_param]] <- source_stat
+    params[[threshold_param]] <- f$threshold
+    stat_selects[[i]] <- sprintf(
+      "COALESCE(SUM(CASE WHEN pms.stat = ?%s THEN pms.match_value ELSE 0 END), 0) AS %s",
+      stat_param, value_column
+    )
+    having_conditions[[i]] <- sprintf("%s %s ?%s", value_column, f$operator, threshold_param)
+    score_parts[[i]] <- value_column
   }
 
-  where_clause <- paste(where_conditions, collapse = sprintf(" %s ", logical_operator))
-
-  # Build the main query
-  if (identical(tolower(filters[[1]]$stat), "goals")) {
-    # Special handling for goals (goal1 + goal2)
-    goals_expr <- build_goals_stat_expression("pms1", "pms2")
-    query <- paste(
-      "SELECT pms1.player_id, players.canonical_name AS player_name, pms1.squad_name,",
-      paste0(opponent_name_sql("pms1.squad_id"), " AS opponent,"),
-      "pms1.season, pms1.match_id, matches.local_start_time,",
-      paste0(goals_expr, " AS goals,"),
-      "COALESCE(pms3.match_value, 0) AS gain",
-      "FROM player_match_stats AS pms1",
-      "LEFT JOIN player_match_stats AS pms2",
-      "  ON pms1.player_id = pms2.player_id AND pms1.match_id = pms2.match_id AND pms2.stat = 'goal2'",
-      "LEFT JOIN player_match_stats AS pms3",
-      "  ON pms1.player_id = pms3.player_id AND pms1.match_id = pms3.match_id AND pms3.stat = 'gain'",
-      "INNER JOIN players ON players.player_id = pms1.player_id",
-      "INNER JOIN matches ON matches.match_id = pms1.match_id",
-      "WHERE pms1.stat = 'goal1' AND", where_clause
-    )
-  } else {
-    # General query for non-goals stats
-    query <- paste(
-      "SELECT pms.player_id, players.canonical_name AS player_name, pms.squad_name,",
-      paste0(opponent_name_sql("pms.squad_id"), " AS opponent,"),
-      "pms.season, pms.match_id, matches.local_start_time,",
-      "pms.match_value AS total_value",
-      "FROM player_match_stats AS pms",
-      "INNER JOIN players ON players.player_id = pms.player_id",
-      "INNER JOIN matches ON matches.match_id = pms.match_id",
-      "WHERE", where_clause
-    )
-  }
-
-  # Add season filter if provided with validation (bounds check: 2008–2100)
+  season_value <- NULL
   if (!is.null(season)) {
     season_value <- as.integer(season)
     if (is.na(season_value) || season_value < 2008L || season_value > 2100L) {
@@ -7315,26 +7277,26 @@ build_combination_query <- function(filters, logical_operator = "AND", season = 
         code = jsonlite::unbox("VALIDATION_ERROR")
       ))
     }
-    query <- paste0(query, " AND pms.season = ?season")
     params$season <- season_value
   }
 
-  # Limit to 100 results for performance and consistency with other query builders
-  if (identical(tolower(filters[[1]]$stat), "goals")) {
-    goals_expr <- build_goals_stat_expression("pms1", "pms2")
-    query <- paste0(
-      query,
-      " ORDER BY (", goals_expr, " + COALESCE(pms3.match_value, 0)) DESC",
-      ", pms1.season DESC, matches.local_start_time DESC",
-      " LIMIT 100"
-    )
-  } else {
-    query <- paste0(
-      query,
-      " ORDER BY pms.match_value DESC, pms.season DESC",
-      " LIMIT 100"
-    )
-  }
+  stat_placeholders <- paste(sprintf("?stat_%d", seq_along(filters)), collapse = ", ")
+  query <- paste(
+    "WITH per_match AS (",
+    "SELECT pms.player_id, players.canonical_name AS player_name, MAX(pms.squad_name) AS squad_name,",
+    paste0("MAX(", opponent_name_sql("pms.squad_id"), ") AS opponent,"),
+    "pms.season, pms.match_id, MAX(matches.local_start_time) AS local_start_time,",
+    paste(stat_selects, collapse = ", "),
+    "FROM player_match_stats pms",
+    "INNER JOIN players ON players.player_id = pms.player_id",
+    "INNER JOIN matches ON matches.match_id = pms.match_id",
+    paste0("WHERE pms.stat IN (", stat_placeholders, ")"),
+    if (!is.null(season_value)) "AND pms.season = ?season" else "",
+    "GROUP BY pms.player_id, players.canonical_name, pms.season, pms.match_id",
+    ") SELECT * FROM per_match",
+    paste("WHERE", paste(having_conditions, collapse = sprintf(" %s ", logical_operator))),
+    paste0("ORDER BY (", paste(score_parts, collapse = " + "), ") DESC, season DESC, local_start_time DESC LIMIT 100")
+  )
 
   # Execute query
   tryCatch({
@@ -7351,15 +7313,10 @@ build_combination_query <- function(filters, logical_operator = "AND", season = 
           date = jsonlite::unbox(as.character(rows$local_start_time[[i]]))
         )
 
-        # Add stat values from query results (goals, gain, etc.)
-        if ("goals" %in% names(rows)) {
-          result$goals <- jsonlite::unbox(rows$goals[[i]])
-        }
-        if ("gain" %in% names(rows)) {
-          result$gain <- jsonlite::unbox(rows$gain[[i]])
-        }
-        if ("total_value" %in% names(rows)) {
-          result$value <- jsonlite::unbox(rows$total_value[[i]])
+        for (filter_index in seq_along(filters)) {
+          result[[filters[[filter_index]]$stat]] <- jsonlite::unbox(
+            rows[[paste0("filter_", filter_index)]][[i]]
+          )
         }
 
         result
@@ -7784,6 +7741,9 @@ detect_record_pattern <- function(question_lower) {
   if (!is.null(subject_match)) {
     parsed$subjects <- list(subject_match)
     confidence <- confidence + 0.20
+  } else if (grepl("\\b(all.?time|ever)\\b", question_lower)) {
+    # Archive-wide records are complete without an individual subject.
+    confidence <- confidence + 0.10
   }
 
   # Scope
@@ -7892,6 +7852,9 @@ detect_combination_pattern <- function(question_lower) {
   }
   parsed$filters <- filters
   confidence <- confidence + 0.45
+  if (length(filters) >= 2L) {
+    confidence <- confidence + 0.05
+  }
 
   # Extract logical operator (AND/OR)
   logical_op <- if (grepl("\\band\\b", question_lower)) "AND" else "OR"
@@ -7944,6 +7907,7 @@ extract_subject_prefix <- function(question_lower) {
     perl = TRUE
   )
   candidate <- gsub("'s\\s*$", "", candidate, perl = TRUE)
+  candidate <- gsub("\\s+(highest|lowest|most|fewest|record|all\\s+time|single\\s+game)$", "", candidate, perl = TRUE)
   candidate <- trimws(candidate)
 
   if (!nzchar(candidate)) {
@@ -7991,8 +7955,9 @@ extract_subject_from_text <- function(question_lower) {
   for (i in seq_along(words)) {
     word <- words[[i]]
     # Skip common words and stat keywords
-    if (!grepl("^(the|a|an|how|what|which|is|has|scored|goals|assists|in|on|against)$", word) &&
+    if (!grepl("^(the|a|an|how|what|which|is|has|highest|lowest|most|fewest|record|single|single-game|game|all|time|scored|goals|assists|in|on|against)$", word) &&
         !grepl("[0-9]", word) &&
+        is.null(extract_stat_from_text(word)) &&
         nchar(word) > 2) {
       # This might be a player name
       # In a real implementation, check against player database
@@ -8185,7 +8150,12 @@ extract_filters <- function(question_lower) {
     }
   }
 
-  if (length(filters) > 0) filters else NULL
+  if (!length(filters)) return(NULL)
+
+  filter_keys <- vapply(filters, function(filter) {
+    paste(filter$stat, filter$operator, format(filter$threshold), sep = "|")
+  }, character(1))
+  filters[!duplicated(filter_keys)]
 }
 
 # Resolves a stat key from various input formats (label, alias, or key)
@@ -8253,7 +8223,7 @@ fetch_team_season_aggregate <- function(conn, team_id, stat_key, season) {
   query <- paste(
     "SELECT",
     "  SUM(CAST(value_number AS NUMERIC)) AS total,",
-    "  COUNT(DISTINCT round_number) AS games",
+    "  COUNT(DISTINCT match_id) AS games",
     "FROM team_period_stats",
     "WHERE squad_id = ?team_id",
     "  AND season = ?season",
@@ -8276,19 +8246,24 @@ fetch_team_season_aggregate <- function(conn, team_id, stat_key, season) {
 # Fetches player aggregates for a season and stat (handles points specially)
 fetch_player_season_aggregate <- function(conn, player_id, stat_key, season) {
   if (stat_key == "points") {
-    # Special case: points = goal1 + 2 * goal2
-    query <- paste(
-      "SELECT",
-      "  SUM(CASE WHEN pms1.stat = 'goal1' THEN pms1.match_value ELSE 0 END +",
-      "      2 * (SELECT COALESCE(SUM(CASE WHEN pms2.stat = 'goal2' THEN pms2.match_value ELSE 0 END), 0)",
-      "           FROM player_match_stats pms2",
-      "           WHERE pms2.player_id = pms1.player_id AND pms2.match_id = pms1.match_id)) AS total,",
-      "  COUNT(DISTINCT pms1.match_id) AS games",
-      "FROM player_match_stats pms1",
-      "WHERE pms1.player_id = ?player_id",
-      "  AND pms1.season = ?season",
-      "  AND pms1.stat = 'goal1'"
-    )
+    query <- if (has_player_points_stat(conn)) {
+      paste(
+        "SELECT SUM(match_value) AS total, COUNT(DISTINCT match_id) AS games",
+        "FROM player_match_stats",
+        "WHERE player_id = ?player_id AND season = ?season AND stat = 'points'"
+      )
+    } else {
+      paste(
+        "SELECT",
+        "  SUM(CASE WHEN pms1.stat = 'goal1' THEN pms1.match_value ELSE 0 END +",
+        "      2 * (SELECT COALESCE(SUM(CASE WHEN pms2.stat = 'goal2' THEN pms2.match_value ELSE 0 END), 0)",
+        "           FROM player_match_stats pms2",
+        "           WHERE pms2.player_id = pms1.player_id AND pms2.match_id = pms1.match_id)) AS total,",
+        "  COUNT(DISTINCT pms1.match_id) AS games",
+        "FROM player_match_stats pms1",
+        "WHERE pms1.player_id = ?player_id AND pms1.season = ?season AND pms1.stat = 'goal1'"
+      )
+    }
   } else {
     query <- paste(
       "SELECT",
@@ -8353,13 +8328,14 @@ fetch_team_round_breakdown <- function(conn, team_id, stat_key, season) {
   query <- paste(
     "SELECT",
     "  stats.round_number,",
-    "  CAST(stats.value_number AS NUMERIC) AS value,",
+    "  CAST(SUM(stats.value_number) AS NUMERIC) AS value,",
     paste0("  ", opponent_name_sql("stats.squad_id"), " AS opponent"),
     "FROM team_period_stats stats",
     "INNER JOIN matches ON matches.match_id = stats.match_id",
     "WHERE stats.squad_id = ?team_id",
     "  AND stats.season = ?season",
     "  AND stats.stat = ?source_stat",
+    "GROUP BY stats.round_number, stats.match_id, stats.squad_id, matches.home_squad_id, matches.home_squad_name, matches.away_squad_id, matches.away_squad_name",
     "ORDER BY stats.round_number ASC"
   )
 
@@ -8382,23 +8358,27 @@ fetch_team_round_breakdown <- function(conn, team_id, stat_key, season) {
 # Fetches round-by-round breakdown for a player
 fetch_player_round_breakdown <- function(conn, player_id, stat_key, season) {
   if (stat_key == "points") {
-    # Special case: points = goal1 + 2 * goal2
-    query <- paste(
-      "SELECT",
-      "  pms1.round_number,",
-      paste0("  ", opponent_name_sql("pms1.squad_id"), " AS opponent,"),
-      "  COALESCE(pms1.match_value, 0) +",
-      "  2 * COALESCE((SELECT SUM(pms2.match_value) FROM player_match_stats pms2",
-      "               WHERE pms2.player_id = pms1.player_id",
-      "               AND pms2.match_id = pms1.match_id",
-      "               AND pms2.stat = 'goal2'), 0) AS value",
-      "FROM player_match_stats pms1",
-      "INNER JOIN matches ON matches.match_id = pms1.match_id",
-      "WHERE pms1.player_id = ?player_id",
-      "  AND pms1.season = ?season",
-      "  AND pms1.stat = 'goal1'",
-      "ORDER BY pms1.round_number ASC"
-    )
+    query <- if (has_player_points_stat(conn)) {
+      paste(
+        "SELECT pms.round_number,", paste0(opponent_name_sql("pms.squad_id"), " AS opponent,"),
+        "pms.match_value AS value",
+        "FROM player_match_stats pms",
+        "INNER JOIN matches ON matches.match_id = pms.match_id",
+        "WHERE pms.player_id = ?player_id AND pms.season = ?season AND pms.stat = 'points'",
+        "ORDER BY pms.round_number ASC"
+      )
+    } else {
+      paste(
+        "SELECT pms1.round_number,", paste0(opponent_name_sql("pms1.squad_id"), " AS opponent,"),
+        "COALESCE(pms1.match_value, 0) +",
+        "2 * COALESCE((SELECT SUM(pms2.match_value) FROM player_match_stats pms2",
+        "WHERE pms2.player_id = pms1.player_id AND pms2.match_id = pms1.match_id AND pms2.stat = 'goal2'), 0) AS value",
+        "FROM player_match_stats pms1",
+        "INNER JOIN matches ON matches.match_id = pms1.match_id",
+        "WHERE pms1.player_id = ?player_id AND pms1.season = ?season AND pms1.stat = 'goal1'",
+        "ORDER BY pms1.round_number ASC"
+      )
+    }
   } else {
     query <- paste(
       "SELECT",
@@ -8528,6 +8508,7 @@ build_complex_parse_guidance <- function(parse_result) {
 }
 
 preview_ask_the_stats_parse <- function(question_text) {
+  question_text <- parse_query_question(question_text)
   complex_result <- attempt_complex_parse(question_text)
   complex_shape <- complex_result$shape %||% NA_character_
   recognized_complex_shape <- is.character(complex_shape) && length(complex_shape) == 1L &&

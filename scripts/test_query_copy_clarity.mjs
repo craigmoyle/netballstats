@@ -12,8 +12,8 @@ assert.ok(
 );
 
 assert.ok(
-  html.includes("Need a prompt?"),
-  "Expected the template step to be framed as prompt help, not parser help."
+  html.includes("Questions that already work"),
+  "Expected the examples to be framed as usable questions, not parser internals."
 );
 
 assert.ok(

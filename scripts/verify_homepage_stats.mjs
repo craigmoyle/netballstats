@@ -15,18 +15,11 @@ assert.match(
 
 const appBundle = readdirSync(distAssetsDir).find((name) => /^app\.[a-f0-9]{10}\.js$/.test(name));
 const chartsBundle = readdirSync(distAssetsDir).find((name) => /^charts\.[a-f0-9]{10}\.js$/.test(name));
+const configBundle = readdirSync(distAssetsDir).find((name) => /^config\.[a-f0-9]{10}\.js$/.test(name));
 
 assert.ok(appBundle, 'Expected a fingerprinted app bundle in dist/assets');
 assert.ok(chartsBundle, 'Expected a fingerprinted charts bundle in dist/assets');
-
-const appHash = appBundle.match(/\.([a-f0-9]{10})\.js$/)[1];
-const chartsHash = chartsBundle.match(/\.([a-f0-9]{10})\.js$/)[1];
-
-assert.equal(
-  appHash,
-  chartsHash,
-  `app and charts bundles must share the same build fingerprint (${appBundle} vs ${chartsBundle})`
-);
+assert.ok(configBundle, 'Expected a fingerprinted config bundle in dist/assets');
 
 const configSource = readFileSync(path.join(repoRoot, 'assets', 'config.js'), 'utf8');
 assert.match(
@@ -35,11 +28,10 @@ assert.match(
   'Site mode nav must swap domestic and international link sets on every page'
 );
 
-// Fingerprint-aware charts URL: page scripts like app.<hash>.js must resolve to charts.<hash>.js.
 assert.match(
   configSource,
-  /\(\?:app\|compare\|international\|home-court-advantage\)\(\\\.\[a-f0-9\]\{10\}\)\?\\\.js/,
-  'resolveChartsScriptUrl must match fingerprinted page scripts'
+  /BUILD_CHARTS_URL = "__CHARTS_ASSET_URL__"/,
+  'config source must leave a build-time charts manifest token'
 );
 assert.match(
   configSource,
@@ -66,21 +58,12 @@ function resolveChartsScriptUrlFromSources(scriptSources) {
   return '/assets/charts.js';
 }
 
-assert.equal(
-  resolveChartsScriptUrlFromSources([`https://statsball.net/assets/${appBundle}`]),
-  `https://statsball.net/assets/${chartsBundle}`,
-  'Fingerprinted app.js must resolve to matching charts.js'
+const builtConfig = readFileSync(path.join(distAssetsDir, configBundle), 'utf8');
+assert.ok(
+  builtConfig.includes(`/assets/${chartsBundle}`),
+  `Built config must point at the charts content fingerprint ${chartsBundle}`
 );
-assert.equal(
-  resolveChartsScriptUrlFromSources([`/assets/compare.${appHash}.js`]),
-  `/assets/charts.${appHash}.js`,
-  'Fingerprinted compare.js must resolve to matching charts.js'
-);
-assert.equal(
-  resolveChartsScriptUrlFromSources(['/assets/styles.css', `/assets/config.${appHash}.js`]),
-  `/assets/charts.${appHash}.js`,
-  'Any fingerprinted /assets/ script must yield charts with the same hash'
-);
+assert.doesNotMatch(builtConfig, /__CHARTS_ASSET_URL__/);
 assert.equal(
   resolveChartsScriptUrlFromSources([]),
   '/assets/charts.js',

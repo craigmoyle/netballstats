@@ -123,6 +123,12 @@ const context = {
     NETBALL_STATS_CONFIG: {},
     NetballStatsUI: {
       buildUrl: (input) => input,
+      buildSurfaceCitationText: ({ segments = [] } = {}) => segments.filter(Boolean).join("; "),
+      bindSurfaceCitationCopy: () => {},
+      updateSurfaceCitation: (container, text, value, options = {}) => {
+        if (text) text.textContent = value || "";
+        if (container) container.hidden = options.visible === false;
+      },
       fetchJson: async (url, payload) => {
         fetchCalls.push({ url, payload });
         if (url === "/meta") {

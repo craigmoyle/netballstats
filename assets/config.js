@@ -1124,10 +1124,16 @@
     syncResponsiveTable(table || tableBody.closest("table"));
   }
 
-  // Derive the charts bundle from any fingerprinted page entry (app/compare/…)
+  const BUILD_CHARTS_URL = "__CHARTS_ASSET_URL__";
+
+  // Derive the charts bundle from the build manifest, with source-mode fallbacks.
   // or from another /assets/ fingerprint. Absolute fallback for local unhashed builds.
   // Optional scriptSources array supports verification without a DOM.
   function resolveChartsScriptUrl(scriptSources) {
+    if (BUILD_CHARTS_URL && !BUILD_CHARTS_URL.includes("__CHARTS_ASSET_URL__")) {
+      return BUILD_CHARTS_URL;
+    }
+
     const sources = Array.isArray(scriptSources)
       ? scriptSources
       : Array.from(document.querySelectorAll("script[src]")).map((script) => script.src || "");

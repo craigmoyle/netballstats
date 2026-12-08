@@ -69,7 +69,7 @@ test_env$points_record_badges <- function(...) character()
 test_env$compute_archive_rank <- function(...) NA_integer_
 test_env$spotlight_badges <- function(...) character()
 test_env$margin_record_badges <- function(...) character()
-test_env$format_round_label <- function(competition_phase, round_value) sprintf("Round %s", round_value)
+test_env$format_round_label <- function(competition_phase, round_value, ...) sprintf("Round %s", round_value)
 test_env$rows_to_records <- function(df) {
   lapply(seq_len(nrow(df)), function(i) as.list(df[i, , drop = FALSE]))
 }

@@ -55,5 +55,9 @@ assert_true(
     grepl("installed.packages(", docker_text, fixed = TRUE),
   "Expected Dockerfile to verify required R packages are installed before the image build succeeds."
 )
+assert_true(
+  grepl('"RSQLite"', docker_text, fixed = TRUE),
+  "Expected the CI image to support mandatory transactional refresh rollback tests."
+)
 
 cat("Dockerfile handles GitHub R packages and verifies required package availability.\n")
