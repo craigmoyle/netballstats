@@ -203,8 +203,8 @@ function renderComparison() {
   elements.playerBName.textContent = state.playerB.name;
   elements.playerAHeader.textContent = state.playerA.name;
   elements.playerBHeader.textContent = state.playerB.name;
-  elements.playerAMeta.textContent = `${formatNumber(state.playerA.profile.stats?.games_played || 0)} matches`;
-  elements.playerBMeta.textContent = `${formatNumber(state.playerB.profile.stats?.games_played || 0)} matches`;
+  elements.playerAMeta.textContent = `${formatNumber(state.playerA.profile.stats?.games_played || 0)} verified matches`;
+  elements.playerBMeta.textContent = `${formatNumber(state.playerB.profile.stats?.games_played || 0)} verified matches`;
   elements.tableBody.replaceChildren();
   const compareStats = [
     "goals", "goalAttempts", "goalAssists", "feeds", "gain",

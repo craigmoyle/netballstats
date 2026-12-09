@@ -51,6 +51,62 @@ for (const [name, id] of [["Alex Archer", 1], ["Tahlia Turner", 2]]) {
   assert.deepEqual(result.body.data.map((player) => [player.player_id, player.player_name]), [[id, name]]);
 }
 
+result = await request("/international/players");
+assert.equal(result.response.status, 200);
+assert.match(result.body.coverage_note, /verified matches only/i);
+const legacyInternationalPlayer = result.body.players.find((player) => player.player_id === 9014);
+assert.ok(legacyInternationalPlayer);
+assert.equal(legacyInternationalPlayer.matches_played, 0);
+assert.equal(legacyInternationalPlayer.squad_name ?? null, null);
+const verifiedInternationalPlayer = result.body.players.find((player) => player.player_id === 9010);
+assert.equal(verifiedInternationalPlayer.matches_played, 4);
+assert.equal(verifiedInternationalPlayer.squad_name, "Australian Diamonds");
+result = await request("/international/player-profile?player_id=9014");
+assert.equal(result.response.status, 200);
+assert.deepEqual(result.body.stats.career, []);
+assert.deepEqual(result.body.stats.games_played, [0]);
+assert.match(result.body.coverage_note, /verified matches only/i);
+result = await request("/international/player-profile?player_id=9010");
+assert.equal(result.response.status, 200);
+assert.deepEqual(result.body.stats.season_teams.map((row) => [row.season, row.squad_name, row.games]), [
+  [2024, "Australian Diamonds", 1], [2023, "Australian Diamonds", 2], [2022, "Australian Diamonds", 1]
+]);
+for (const type of ["player", "team"]) {
+  result = await request(`/international/leaders?type=${type}&stat=goals`);
+  assert.equal(result.response.status, 200);
+  assert.equal(result.body.leaders.length, 1);
+  assert.match(result.body.coverage_note, /verified matches only/i);
+  assert.equal(result.body.leaders[0].total_value, 143);
+  assert.equal(result.body.leaders[0].match_count, 3);
+}
+for (const endpoint of ["season-totals-series", "player-season-series", "team-season-series"]) {
+  result = await request(`/international/${endpoint}?stat=goals`);
+  assert.equal(result.response.status, 200);
+  assert.match(result.body.coverage_note, /verified matches only/i);
+  assert.deepEqual(result.body.data.map((row) => row.total_value), [45, 50, 48]);
+}
+result = await request("/international/query", {
+  method: "POST",
+  body: JSON.stringify({ question: "Who has the most goals in the international archive?" })
+});
+assert.equal(result.response.status, 200);
+assert.equal(result.body.stat_label, "Goals");
+assert.match(result.body.coverage_note, /verified matches only/i);
+assert.deepEqual(result.body.rows.map((row) => [row.player_id, row.total_value]), [[9010, 143]]);
+result = await request("/international/query", {
+  method: "POST",
+  body: JSON.stringify({ question: "Who has the most points in the international archive?" })
+});
+assert.equal(result.response.status, 200);
+assert.equal(result.body.status, "unsupported");
+result = await request("/international/query", {
+  method: "POST",
+  body: JSON.stringify({ question: "Which team has the most wins against New Zealand?" })
+});
+assert.equal(result.response.status, 200);
+assert.equal(result.body.intent_type, "team_wins");
+assert.match(result.body.coverage_note, /completed fixtures/i);
+
 result = await request("/summary?season=2025");
 assert.equal(result.response.status, 200);
 assert.equal(result.body.total_matches, 1);

@@ -79,6 +79,17 @@ main <- function() {
     "UPDATE international_player_match_participation SET minutes_played=1 WHERE player_id=9010 AND match_id=8814;",
     "INSERT INTO international_player_match_participation (player_id,match_id,squad_id,season,quarters_played,minutes_played) VALUES (9010,8812,901,2023,4,60);"))
 
+  DBI::dbExecute(test_conn, paste(
+    "INSERT INTO international_player_match_stats VALUES",
+    "(9010, 8812, 2023, 2, 901, 'Australian Diamonds', 'unverifiedOnly', 999),",
+    "(9010, 8802, 2023, 1, 901, 'Australian Diamonds', 'verifiedZero', 0)"
+  ))
+  trusted_catalog <- load_ask_stats_catalog(test_conn, "international")
+  stopifnot("verifiedZero" %in% trusted_catalog$player_stats,
+            !"unverifiedOnly" %in% trusted_catalog$player_stats)
+  DBI::dbExecute(test_conn, "DELETE FROM international_player_match_stats WHERE stat IN ('unverifiedOnly', 'verifiedZero')")
+  .ask_stats_cache$entries <- list()
+
   statements <- 0L
   sql_trace <- character()
   .ask_stats_trace <<- function(sql) {
@@ -157,6 +168,18 @@ main <- function() {
     body <- jsonlite::toJSON(list(domain = domain, question = question), auto_unbox = TRUE)
     response <- ask(list(postBody = body), res)
     list(response = response, sql = tail(sql_trace, length(sql_trace) - start))
+  }
+  for (ddl in c("ALTER TABLE international_player_match_participation DROP COLUMN minutes_played",
+                "DROP TABLE international_player_match_participation",
+                "ALTER TABLE international_matches DROP COLUMN player_stats_source")) {
+    DBI::dbBegin(test_conn)
+    DBI::dbExecute(test_conn, ddl)
+    .ask_stats_cache$entries <- list()
+    score <- route_request("How many times did Australia beat New Zealand in 2022?", "international")
+    stopifnot(score$response$action == "answer", score$response$summary$match_count == 1L,
+              length(score$sql) == 2L, score$response$query_budget$used == 2L)
+    DBI::dbRollback(test_conn)
+    .ask_stats_cache$entries <- list()
   }
   # Historical names resolve to canonical players; colliding names never pick one ID.
   statements <- 0L

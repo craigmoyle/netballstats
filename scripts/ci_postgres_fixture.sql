@@ -321,6 +321,7 @@ INSERT INTO international_player_match_stats (player_id, match_id, squad_id, sea
   (9010, 8802, 901, 2023, 'Australian Diamonds', 'netPoints', 101),
   (9010, 8803, 901, 2024, 'Australian Diamonds', 'netPoints', 110),
   (9010, 8801, 901, 2022, 'Australian Diamonds', 'goals', 45),
+  (9010, 8801, 901, 2022, 'Australian Diamonds', 'intercepts', 0),
   (9010, 8802, 901, 2023, 'Australian Diamonds', 'goals', 50),
   (9010, 8803, 901, 2024, 'Australian Diamonds', 'goals', 48);
 

@@ -30,7 +30,7 @@ main <- function() {
     "CREATE TABLE international_matches (LIKE matches INCLUDING ALL)",
     "ALTER TABLE international_matches ADD COLUMN match_status text, ADD COLUMN competition_name text, ADD COLUMN utc_start_time timestamptz",
     "ALTER TABLE matches ADD COLUMN match_status text DEFAULT 'complete'",
-    "CREATE TABLE international_player_match_stats (stat text, match_value numeric)",
+    "CREATE TABLE international_player_match_stats (match_id integer, season integer, squad_id integer, stat text, match_value numeric)",
     "INSERT INTO teams VALUES (1,'Melbourne Vixens','VIX','Vixens'),(2,'NSW Swifts','SWI','Swifts'),(3,'Queensland Firebirds','FIR','Firebirds')",
     "INSERT INTO international_teams VALUES (11,'Australian Diamonds','AUS','Diamonds'),(12,'New Zealand','NZL','Silver Ferns'),(13,'England','ENG','Roses')",
     "INSERT INTO matches VALUES (101,2024,1,1,'Melbourne Vixens',2,'NSW Swifts',70,66,'2024-01-01'),(102,2024,2,2,'NSW Swifts',1,'Melbourne Vixens',65,70,'2024-02-01'),(103,2024,3,1,'Melbourne Vixens',2,'NSW Swifts',70,70,'2024-03-01'),(104,2024,4,1,'Melbourne Vixens',3,'Queensland Firebirds',40,60,'2024-04-01'),(105,2025,1,2,'NSW Swifts',1,'Melbourne Vixens',73,75,'2025-01-01'),(106,2025,2,1,'Melbourne Vixens',2,'NSW Swifts',50,50,'2025-02-01'),(107,2025,3,1,'Melbourne Vixens',2,'NSW Swifts',99,NULL,'2025-03-01')",

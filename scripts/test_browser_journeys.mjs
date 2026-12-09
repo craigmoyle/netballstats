@@ -1512,6 +1512,17 @@ try {
     }
   }
 
+  await page.goto(`http://127.0.0.1:${port}/international/player/?player_id=9010`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("heading", { name: "Liz Watson", exact: true }).waitFor();
+  await page.getByText(/Stats and match counts include verified records only/i).waitFor();
+  assert.equal((await page.locator("#summary-games").textContent()).trim(), "4");
+  assert.equal((await page.locator("#summary-teams").textContent()).trim(), "1");
+  assert.match(await page.locator("#player-squads").textContent(), /Australian Diamonds/);
+  await page.goto(`http://127.0.0.1:${port}/international/player/?player_id=9014`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("heading", { name: "Legacy Player", exact: true }).waitFor();
+  assert.equal((await page.locator("#summary-games").textContent()).trim(), "0");
+  assert.match(await page.locator("#career-stats-body").textContent(), /No career stats/);
+
   const routes = [
     "/", "/changelog/", "/compare/", "/home-court-advantage/", "/ideas/",
     "/international/", "/international/compare/", "/international/player/",

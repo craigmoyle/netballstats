@@ -2,12 +2,13 @@ const PlayerShared = window.NetballPlayerShared;
 
 function normaliseInternationalProfile(profile, helpers) {
   const seasonData = profile.stats?.seasons || {};
-  const seasons = Object.keys(seasonData)
-    .map(Number)
+  const teamRows = profile.stats?.season_teams || [];
+  const seasons = [...new Set([...Object.keys(seasonData), ...teamRows.map((entry) => entry.season)].map(Number))]
     .filter(Number.isFinite)
     .sort((left, right) => right - left)
     .map((season) => {
       const rows = seasonData[season] || [];
+      const teams = teamRows.filter((entry) => Number(entry.season) === season);
       const stats = helpers.normaliseStatRows(rows, {
         totalKey: "total",
         averageKey: "average",
@@ -15,12 +16,15 @@ function normaliseInternationalProfile(profile, helpers) {
       });
       return {
         season,
-        squadNames: [...new Set(rows.map((entry) => entry.squad_name).filter(Boolean))],
-        games: rows.length ? Math.max(...rows.map((entry) => Number(entry.games || 0))) : 0,
+        squadNames: [...new Set([...teams, ...rows].map((entry) => entry.squad_name).filter(Boolean))],
+        games: teams.length ? teams.reduce((sum, entry) => sum + Number(entry.games || 0), 0) :
+          rows.length ? Math.max(...rows.map((entry) => Number(entry.games || 0))) : 0,
         stats
       };
     });
   const squadNames = [...new Set(seasons.flatMap((season) => season.squadNames))];
+  const teamCount = teamRows.length && teamRows.every((entry) => entry.squad_id != null)
+    ? new Set(teamRows.map((entry) => Number(entry.squad_id))).size : squadNames.length;
   const careerStats = helpers.PLAYER_STAT_ORDER
     .map((stat) => (profile.stats?.career || []).find((entry) => entry.stat === stat))
     .filter(Boolean)
@@ -39,7 +43,7 @@ function normaliseInternationalProfile(profile, helpers) {
       firstSeason: seasons.length ? Math.min(...seasons.map((season) => season.season)) : null,
       lastSeason: seasons.length ? Math.max(...seasons.map((season) => season.season)) : null,
       seasons: seasons.length,
-      teams: squadNames.length,
+      teams: teamCount,
       games: profile.stats?.games_played || 0,
       squadNames
     },
@@ -66,7 +70,7 @@ PlayerShared.mountPlayerDossier({
   normaliseProfile: normaliseInternationalProfile,
   buildNotes(profile, topCareerStat, { formatNumber, formatStatLabel }) {
     return [
-      `International career with ${formatNumber(profile.overview.games)} matches played.`,
+      `${formatNumber(profile.overview.games)} verified matches in the international archive.`,
       topCareerStat ? `Signature total: ${formatNumber(topCareerStat.total)} ${formatStatLabel(topCareerStat.stat).toLowerCase()}.` : "Signature total unavailable.",
       profile.overview.squadNames.length ? `Represented: ${profile.overview.squadNames.join(" / ")}.` : "Teams represented unavailable."
     ];
