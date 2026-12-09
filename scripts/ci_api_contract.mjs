@@ -71,20 +71,41 @@ assert.equal(result.response.status, 200);
 assert.deepEqual(result.body.stats.season_teams.map((row) => [row.season, row.squad_name, row.games]), [
   [2024, "Australian Diamonds", 1], [2023, "Australian Diamonds", 2], [2022, "Australian Diamonds", 1]
 ]);
-for (const type of ["player", "team"]) {
-  result = await request(`/international/leaders?type=${type}&stat=goals`);
-  assert.equal(result.response.status, 200);
-  assert.equal(result.body.leaders.length, 1);
-  assert.match(result.body.coverage_note, /verified matches only/i);
-  assert.equal(result.body.leaders[0].total_value, 143);
-  assert.equal(result.body.leaders[0].match_count, 3);
+result = await request("/international/leaders?type=player&stat=goals");
+assert.equal(result.response.status, 200);
+assert.equal(result.body.leaders.length, 1);
+assert.match(result.body.coverage_note, /verified matches only/i);
+assert.equal(result.body.leaders[0].total_value, 143);
+assert.equal(result.body.leaders[0].match_count, 3);
+result = await request("/international/leaders?type=team&stat=goals");
+assert.equal(result.response.status, 200);
+assert.match(result.body.coverage_note, /verified team match stats/i);
+assert.deepEqual(result.body.leaders.map((row) => [row.squad_id, row.total_value]), [[901, 194], [902, 121], [903, 60]]);
+result = await request("/international/leaders?type=team&stat=points");
+assert.equal(result.response.status, 200);
+assert.match(result.body.coverage_note, /recorded final match scores/i);
+assert.deepEqual(result.body.leaders.map((row) => [row.squad_id, row.total_value]), [[901, 447], [903, 299], [902, 129]]);
+for (const endpoint of ["leaders?type=team&", "season-totals-series?", "team-season-series?"]) {
+  result = await request(`/international/${endpoint}stat=centrePassToGoalPerc`);
+  assert.equal(result.response.status, 400);
 }
-for (const endpoint of ["season-totals-series", "player-season-series", "team-season-series"]) {
-  result = await request(`/international/${endpoint}?stat=goals`);
-  assert.equal(result.response.status, 200);
-  assert.match(result.body.coverage_note, /verified matches only/i);
-  assert.deepEqual(result.body.data.map((row) => row.total_value), [45, 50, 48]);
-}
+result = await request("/international/player-season-series?stat=goals");
+assert.equal(result.response.status, 200);
+assert.match(result.body.coverage_note, /verified matches only/i);
+assert.deepEqual(result.body.data.map((row) => row.total_value), [45, 50, 48]);
+result = await request("/international/season-totals-series?stat=goals");
+assert.equal(result.response.status, 200);
+assert.match(result.body.coverage_note, /verified stats for both teams/i);
+assert.deepEqual(result.body.data.map((row) => row.total_value), [115, 125, 135]);
+result = await request("/international/team-season-series?stat=goals");
+assert.equal(result.response.status, 200);
+assert.match(result.body.coverage_note, /verified team match stats/i);
+assert.deepEqual(result.body.data.map((row) => [row.season, row.squad_id, row.total_value]), [
+  [2022, 901, 60], [2022, 902, 55], [2023, 901, 65], [2023, 903, 60], [2024, 901, 69], [2024, 902, 66]
+]);
+result = await request("/international/season-totals-series?stat=netPoints");
+assert.equal(result.response.status, 200);
+assert.deepEqual(result.body.data, []);
 result = await request("/international/query", {
   method: "POST",
   body: JSON.stringify({ question: "Who has the most goals in the international archive?" })
@@ -99,6 +120,14 @@ result = await request("/international/query", {
 });
 assert.equal(result.response.status, 200);
 assert.equal(result.body.status, "unsupported");
+result = await request("/international/query", {
+  method: "POST",
+  body: JSON.stringify({ question: "Which team has the most points?" })
+});
+assert.equal(result.response.status, 200);
+assert.equal(result.body.intent_type, "team_leaders");
+assert.equal(result.body.rows[0].total_value, 447);
+assert.match(result.body.coverage_note, /recorded final match scores/i);
 result = await request("/international/query", {
   method: "POST",
   body: JSON.stringify({ question: "Which team has the most wins against New Zealand?" })

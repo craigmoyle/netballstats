@@ -283,6 +283,17 @@ CREATE TABLE international_player_match_stats (
   PRIMARY KEY (player_id, match_id, stat)
 );
 
+CREATE TABLE international_team_match_stats (
+  squad_id integer NOT NULL,
+  match_id integer NOT NULL,
+  season integer NOT NULL,
+  squad_name varchar(100) NOT NULL,
+  stat varchar(50) NOT NULL,
+  match_value numeric,
+  created_at timestamp DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (squad_id, match_id, stat)
+);
+
 CREATE TABLE international_player_match_participation (
   player_id integer NOT NULL,
   match_id integer NOT NULL,
@@ -357,7 +368,15 @@ INSERT INTO international_player_match_stats (player_id, match_id, squad_id, sea
   (9014, 8812, 901, 2023, 'Australian Diamonds', 'intercepts', 0),
   (9014, 8812, 901, 2023, 'Australian Diamonds', 'goals', 999);
 ALTER TABLE international_matches ADD COLUMN player_stats_source text;
+ALTER TABLE international_matches ADD COLUMN stats_source text;
 UPDATE international_matches SET player_stats_source = 'playerStats'
 WHERE match_id IN (8801, 8802, 8803, 8810, 8811, 8813, 8814, 8815);
+UPDATE international_matches SET stats_source = 'teamStats' WHERE match_id IN (8801, 8802, 8803);
+INSERT INTO international_team_match_stats (squad_id, match_id, season, squad_name, stat, match_value) VALUES
+  (901, 8801, 2022, 'Australian Diamonds', 'goals', 60), (902, 8801, 2022, 'New Zealand', 'goals', 55),
+  (901, 8802, 2023, 'Australian Diamonds', 'goals', 65), (903, 8802, 2023, 'England', 'goals', 60),
+  (901, 8803, 2024, 'Australian Diamonds', 'goals', 69), (902, 8803, 2024, 'New Zealand', 'goals', 66),
+  (901, 8812, 2023, 'Australian Diamonds', 'goals', 999),
+  (901, 8801, 2022, 'Australian Diamonds', 'centrePassToGoalPerc', 75);
 
 COMMIT;

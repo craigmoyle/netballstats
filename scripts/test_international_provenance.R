@@ -40,6 +40,29 @@ for (sql in c(
   "INSERT INTO international_player_match_participation VALUES (101, 4, 11, 2024, 0, 0)",
   "INSERT INTO international_player_match_participation VALUES (101, 5, 33, 2024, 60, 4)"
 )) DBI::dbExecute(conn, sql)
+for (sql in c(
+  "ALTER TABLE international_matches ADD COLUMN home_score INTEGER",
+  "ALTER TABLE international_matches ADD COLUMN away_score INTEGER",
+  "UPDATE international_matches SET home_score = CASE match_id WHEN 1 THEN 20 WHEN 2 THEN 30 WHEN 3 THEN 40 WHEN 4 THEN 9 ELSE 1 END, away_score = CASE match_id WHEN 1 THEN 12 WHEN 2 THEN 25 WHEN 3 THEN 35 WHEN 4 THEN 7 ELSE 0 END",
+  "INSERT INTO international_teams VALUES (22, 'Opponent')",
+  "CREATE TABLE international_team_match_stats (squad_id INTEGER, match_id INTEGER, season INTEGER, squad_name TEXT, stat TEXT, match_value NUMERIC)",
+  "INSERT INTO international_team_match_stats VALUES (11, 1, 2024, 'Diamonds', 'goals', 15)",
+  "INSERT INTO international_team_match_stats VALUES (22, 1, 2024, 'Opponent', 'goals', 3)",
+  "INSERT INTO international_team_match_stats VALUES (11, 2, 2024, 'Diamonds', 'goals', 999)",
+  "INSERT INTO international_team_match_stats VALUES (11, 2, 2024, 'Diamonds', 'unverifiedOnly', 999)",
+  "INSERT INTO international_team_match_stats VALUES (11, 3, 2024, 'Diamonds', 'goals', 5)",
+  "INSERT INTO international_team_match_stats VALUES (11, 4, 2024, 'Diamonds', 'goals', 25)",
+  "INSERT INTO international_team_match_stats VALUES (33, 5, 2024, 'Wrong squad', 'goals', 999)",
+  "INSERT INTO international_team_match_stats VALUES (11, 5, 2023, 'Diamonds', 'goals', 999)",
+  "INSERT INTO international_team_match_stats VALUES (11, 4, 2024, 'Diamonds', 'gain', 0)",
+  "INSERT INTO international_team_match_stats VALUES (11, 1, 2024, 'Diamonds', 'defensiveRebounds', 2)",
+  "INSERT INTO international_team_match_stats VALUES (11, 1, 2024, 'Diamonds', 'centrePassToGoalPerc', 75)",
+  "INSERT INTO international_team_match_stats VALUES (11, 1, 2024, 'Diamonds', 'points', 9999)",
+  "INSERT INTO international_matches VALUES (7, 2024, 'complete', 11, 22, 'Diamonds', 'Opponent', '2024-01-07', 'Test', NULL, 'playerStats', 50, NULL)",
+  "INSERT INTO international_team_match_stats VALUES (11, 7, 2024, 'Diamonds', 'goals', 999)",
+  "INSERT INTO international_matches VALUES (8, 2024, 'scheduled', 11, 22, 'Diamonds', 'Opponent', '2024-01-08', 'Test', NULL, 'teamStats', 50, 50)",
+  "INSERT INTO international_team_match_stats VALUES (11, 8, 2024, 'Diamonds', 'goals', 999)"
+)) DBI::dbExecute(conn, sql)
 
 assert <- function(label, condition) {
   if (!isTRUE(condition)) stop(label, call. = FALSE)
@@ -52,19 +75,45 @@ assert("profile teams and season games use verified participation", nrow(profile
 leaders <- fetch_international_player_leaders(conn, stat = "goals")
 assert("player leaders exclude unverified values", nrow(leaders) == 1L && leaders$total_value[[1]] == 10 && leaders$match_count[[1]] == 1L)
 teams <- fetch_international_team_leaders(conn, stat = "goals")
-assert("team leaders exclude unverified player values", nrow(teams) == 1L && teams$total_value[[1]] == 10 && teams$match_count[[1]] == 1L)
+assert("team leaders use independently verified team totals", nrow(teams) == 2L && teams$total_value[[1]] == 45 && teams$match_count[[1]] == 3L && teams$total_value[[2]] == 3)
+points <- fetch_international_team_leaders(conn, stat = "points")
+assert("team points use both final scores, including unmarked matches", nrow(points) == 2L && points$total_value[[1]] == 100 && points$total_value[[2]] == 79 && points$match_count[[1]] == 5L)
+zero <- fetch_international_team_leaders(conn, stat = "gain")
+assert("verified team zero remains recorded", nrow(zero) == 1L && zero$total_value[[1]] == 0)
+assert("additive team-only rebound counts remain available", fetch_international_team_leaders(conn, stat = "defensiveRebounds")$total_value[[1]] == 2)
 season <- fetch_international_season_totals_series(conn, stat = "goals")
-assert("season totals exclude unverified values", nrow(season) == 1L && season$total_value[[1]] == 10)
+assert("season totals require verified values for both sides", nrow(season) == 1L && season$total_value[[1]] == 18 && season$matches_played[[1]] == 1L && season$average_value[[1]] == 18)
+score_season <- fetch_international_season_totals_series(conn, stat = "points")
+assert("season points count each scored fixture once", score_season$total_value[[1]] == 179 && score_season$matches_played[[1]] == 5L && score_season$average_value[[1]] == 35.8)
 players_series <- fetch_international_player_season_series(conn, stat = "goals")
 assert("player trends exclude unverified values", nrow(players_series) == 1L && players_series$total_value[[1]] == 10)
-teams_series <- fetch_international_team_season_series(conn, stat = "goals")
-assert("team trends exclude unverified values in selection and results", nrow(teams_series) == 1L && teams_series$total_value[[1]] == 10)
+teams_series <- fetch_international_team_season_series(conn, stat = "goals", limit = 1L)
+assert("team trends rank and return verified team totals", nrow(teams_series) == 1L && teams_series$squad_id[[1]] == 11L && teams_series$total_value[[1]] == 45)
 assert("competition-filtered player leaders remain verified", fetch_international_player_leaders(conn, stat = "goals", competition_names = "Test")$total_value[[1]] == 10)
-assert("competition-filtered team trends remain verified", fetch_international_team_season_series(conn, stat = "goals", competition_names = "Test")$total_value[[1]] == 10)
+assert("competition-filtered team trends remain verified", fetch_international_team_season_series(conn, stat = "goals", competition_names = "Test")$total_value[[1]] == 45)
+assert("team ranking supports lowest and limit", fetch_international_team_leaders(conn, stat = "goals", ranking = "lowest", limit = 1L)$total_value[[1]] == 3)
+assert("empty season and competition filters return no data", nrow(fetch_international_team_leaders(conn, stat = "goals", seasons = 2023L)) == 0L && nrow(fetch_international_team_leaders(conn, stat = "goals", competition_names = "No such competition")) == 0L)
+assert("team points average uses scored matches", fetch_international_team_leaders(conn, stat = "points", stat_mode = "average")$average_value[[1]] == 20)
+assert("non-additive team percentages are rejected", all(vapply(list(
+  function() fetch_international_team_leaders(conn, stat = "centrePassToGoalPerc"),
+  function() fetch_international_team_season_series(conn, stat = "centrePassToGoalPerc"),
+  function() fetch_international_season_totals_series(conn, stat = "centrePassToGoalPerc"),
+  function() international_query_leaders(conn, "centrePassToGoalPerc", integer(), "highest", subject_type = "team")
+), function(run) tryCatch({ run(); FALSE }, error = function(e) TRUE), logical(1))))
+assert("team-only metrics are discovered independently", all(c("goals", "points", "gain") %in% fetch_international_meta(conn)$team_stats) && !"centrePassToGoalPerc" %in% fetch_international_meta(conn)$team_stats && !"unverifiedOnly" %in% fetch_international_meta(conn)$team_stats)
 query_leaders <- international_query_leaders(conn, "goals", integer(), "highest")
 assert("legacy query leaders exclude unverified values", nrow(query_leaders) == 1L && query_leaders$total_value[[1]] == 10)
 query_teams <- international_query_leaders(conn, "goals", integer(), "highest", subject_type = "team")
-assert("legacy query team leaders exclude unverified values", nrow(query_teams) == 1L && query_teams$total_value[[1]] == 10)
+assert("legacy query team leaders use verified team totals", nrow(query_teams) == 2L && query_teams$total_value[[1]] == 45)
+query_points <- international_query_leaders(conn, "points", integer(), "highest", subject_type = "team")
+assert("legacy team points use final scores", nrow(query_points) == 2L && query_points$total_value[[1]] == 100)
+assert("legacy team stat discovery uses team data and final scores", "points" %in% international_query_available_stats(conn, "team") && !"points" %in% international_query_available_stats(conn, "player"))
+entities <- international_query_entities(conn)
+mixed_question <- "What is Test Player's highest points in a match, and which team?"
+mixed <- parse_international_query_contract(mixed_question, entities, international_query_available_stats(conn, "player"), international_query_available_stats(conn, "team"))
+assert("team wording cannot make a player-only record use team stats", identical(mixed$status, "unsupported"))
+empty_series <- fetch_international_season_totals_series(conn, stat = "netPoints")
+assert("empty series remains serializable", nrow(apply_metric_value(empty_series, "total")) == 0L)
 records <- international_query_player_record(conn, 101L, "goals", integer(), "highest")
 assert("legacy query records exclude unverified values", nrow(records) == 1L && records$total_value[[1]] == 10)
 season_stats <- fetch_international_player_season_stats(conn, 101L)
@@ -74,9 +123,12 @@ assert("player records exclude unverified values", nrow(match_records) == 1L && 
 assert("legacy query does not equate points with goals", is.null(international_query_stat("who has the most points?", c("goals", "goal1"))))
 assert("legacy query does not equate all goals with one-point goals", is.null(international_query_stat("who has the most goals?", "goal1")))
 assert("legacy query labels goals as goals", identical(international_query_stat_label("goals"), "Goals"))
+assert("unavailable compound stats do not fall back to points or goals", is.null(international_query_stat("Which team has the most net points?", "points")) && is.null(international_query_stat("Which team has the most goals from centre pass?", "goals")))
+assert("available turnover alias wins a same-length tie", identical(international_query_stat("Who has the most turnovers?", "generalPlayTurnovers"), "generalPlayTurnovers"))
+assert("legacy team query does not invent an unavailable compound stat", identical(as.character(answer_international_query(conn, "Which team has the most net points?")$status), "unsupported") && identical(as.character(answer_international_query(conn, "Which team has the most goals from centre pass?")$status), "unsupported"))
 assert("unverified-only stat is not advertised", !"unverifiedOnly" %in% international_query_available_stats(conn) && !"unverifiedOnly" %in% fetch_international_meta(conn)$player_stats && "goals" %in% fetch_international_meta(conn)$player_stats)
 assert("unverified-only team is not discovered from stats", !"Unverified Team" %in% international_query_entities(conn)$teams$squad_name)
-DBI::dbExecute(conn, "INSERT INTO international_matches VALUES (6, 2024, 'complete', 11, 22, 'Diamonds', 'Opponent', '2024-01-06', 'Test', 'playerStats', 'teamStats')")
+DBI::dbExecute(conn, "INSERT INTO international_matches VALUES (6, 2024, 'complete', 11, 22, 'Diamonds', 'Opponent', '2024-01-06', 'Test', 'playerStats', 'teamStats', 1, 1)")
 DBI::dbExecute(conn, "INSERT INTO international_player_match_stats VALUES (101, 6, 11, 2024, 'Diamonds', 'goals', 1)")
 DBI::dbExecute(conn, "INSERT INTO international_player_match_participation VALUES (101, 6, 11, 2024, 60, 4)")
 fractional_profile <- fetch_international_player_stats(conn, 101L)
@@ -100,11 +152,23 @@ DBI::dbExecute(conn, "DROP TABLE international_player_match_stats")
 options(netballstats.int_pms_available = NULL)
 participation_only <- fetch_international_player_stats(conn, 101L)
 assert("verified appearances survive missing match stats", nrow(participation_only$career_stats) == 0L && participation_only$games_played == 1L && participation_only$season_teams$squad_id[[1]] == 11L)
+rows_to_records <- function(rows) lapply(seq_len(nrow(rows)), function(i) as.list(rows[i, , drop = FALSE]))
+team_answer <- answer_international_query(conn, "Which team has the most points?")
+assert("legacy team scores work without player stats", identical(as.character(team_answer$status), "supported") && team_answer$rows[[1]]$total_value == 100)
+mixed_answer <- answer_international_query(conn, mixed_question)
+assert("team-only stat cannot trigger a missing player-stat query", identical(as.character(mixed_answer$status), "unsupported"))
+assert("missing player stats source remains empty", nrow(query_rows(conn, paste("SELECT * FROM", international_player_stats_source(conn)))) == 0L)
 DBI::dbExecute(conn, "CREATE TABLE international_player_match_stats (player_id INTEGER, match_id INTEGER, squad_id INTEGER, season INTEGER, squad_name TEXT, stat TEXT, match_value NUMERIC)")
 DBI::dbExecute(conn, "INSERT INTO international_player_match_stats VALUES (101, 1, 11, 2024, 'Diamonds', 'goals', 10)")
 options(netballstats.int_pms_available = NULL)
 DBI::dbExecute(conn, "ALTER TABLE international_matches DROP COLUMN player_stats_source")
 assert("missing provenance fails closed", nrow(fetch_international_player_leaders(conn, stat = "goals")) == 0L && nrow(fetch_international_player_stats(conn, 101L)$career_stats) == 0L)
+assert("team provenance is independent of player provenance", fetch_international_team_leaders(conn, stat = "goals")$total_value[[1]] == 45)
+DBI::dbExecute(conn, "ALTER TABLE international_matches DROP COLUMN stats_source")
+assert("missing team provenance fails closed without hiding scores", nrow(fetch_international_team_leaders(conn, stat = "goals")) == 0L && fetch_international_team_leaders(conn, stat = "points")$total_value[[1]] == 100 && identical(international_team_available_stats(conn), "points"))
+DBI::dbExecute(conn, "DROP TABLE international_team_match_stats")
+options(netballstats.int_tms_available = NULL)
+assert("missing team stats never fall back to players", nrow(fetch_international_team_leaders(conn, stat = "goals")) == 0L && fetch_international_team_leaders(conn, stat = "points")$total_value[[1]] == 100)
 DBI::dbExecute(conn, "DROP TABLE international_player_match_stats")
 options(netballstats.int_pms_available = NULL)
 empty_profile <- fetch_international_player_stats(conn, 101L)

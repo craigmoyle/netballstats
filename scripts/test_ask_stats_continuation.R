@@ -717,11 +717,10 @@ main <- function() {
     stopifnot(changed$status == 409L, length(changed$sql) == 2L,
       is.null(changed$result$answer), is.null(changed$result$rows), is.null(before_evidence))
   }
-  # The base fixture predates team stats; build only the minimal disposable archive rows here.
-  DBI::dbExecute(writer, "ALTER TABLE international_matches ADD COLUMN stats_source text")
-  DBI::dbExecute(writer, "CREATE TABLE international_team_match_stats (squad_id integer, match_id integer, season integer, squad_name text, stat text, match_value numeric)")
+  # Isolate the trusted and untrusted team-stat rows for this continuation test.
+  DBI::dbExecute(writer, "UPDATE international_matches SET stats_source=NULL")
   DBI::dbExecute(writer, "UPDATE international_matches SET stats_source='teamStats' WHERE match_id=8802")
-  DBI::dbExecute(writer, "INSERT INTO international_team_match_stats VALUES (901,8802,2023,'Australian Diamonds','intercepts',12), (901,8801,2022,'Australian Diamonds','intercepts',999)")
+  DBI::dbExecute(writer, "INSERT INTO international_team_match_stats (squad_id,match_id,season,squad_name,stat,match_value) VALUES (901,8802,2023,'Australian Diamonds','intercepts',12), (901,8801,2022,'Australian Diamonds','intercepts',999)")
   DBI::dbExecute(writer, "INSERT INTO ask_stats_version_history VALUES ('international', lpad('10001',64,'0'))")
   DBI::dbExecute(writer, "UPDATE ask_stats_versions SET token=lpad('10001',64,'0') WHERE domain='international'")
   intl_trend <- list(shape = "trend", entity = list(type = "team", name = "Diamonds"), measure = "intercepts", seasons = list(2022L, 2023L, 2024L), grain = "season")

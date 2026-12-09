@@ -122,7 +122,7 @@ UPDATE international_matches SET player_stats_source = 'playerStats'
 WHERE match_id IN (SELECT match_id FROM corpus_international_stats);
 
 -- Match the production schema; these team totals are independent of partial player coverage.
-CREATE TABLE international_team_match_stats (
+CREATE TABLE IF NOT EXISTS international_team_match_stats (
   squad_id integer NOT NULL, match_id integer NOT NULL, season integer NOT NULL,
   squad_name varchar(100) NOT NULL, stat varchar(50) NOT NULL, match_value numeric,
   created_at timestamp DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (squad_id, match_id, stat)
@@ -133,7 +133,7 @@ INSERT INTO international_team_match_stats (squad_id, match_id, season, squad_na
   (901,19023,2023,'Australian Diamonds','intercepts',14),
   (901,19024,2024,'Australian Diamonds','intercepts',15),
   (901,19025,2025,'Australian Diamonds','intercepts',16);
-ALTER TABLE international_matches ADD COLUMN stats_source text;
+ALTER TABLE international_matches ADD COLUMN IF NOT EXISTS stats_source text;
 UPDATE international_matches SET stats_source = 'teamStats'
 WHERE match_id IN (19021, 19022, 19023, 19024, 19025);
 
