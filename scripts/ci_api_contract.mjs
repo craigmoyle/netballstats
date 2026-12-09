@@ -39,6 +39,27 @@ assert.deepEqual(result.body.teams.map((team) => team.squad_name), ["Desert Spar
 assert.equal(result.body.build_mode, "ci-fixture");
 assert.equal(result.body.telemetry.browser_enabled, false);
 assert.ok(result.body.player_stats.includes("intercepts"));
+assert.ok(!result.body.team_stats.includes("timeInPossession"));
+assert.ok(!result.body.team_stats.includes("centrePassToGoalPerc"));
+assert.ok(!result.body.player_stats.includes("centrePassToGoalPerc"));
+assert.ok(!result.body.builder_player_stats.includes("centrePassToGoalPerc"));
+for (const path of ["/team-leaders?stat=timeInPossession", "/team-game-highs?stat=centrePassToGoalPerc", "/competition-season-series?stat=timeInPossession", "/team-season-series?stat=centrePassToGoalPerc", "/player-leaders?stat=centrePassToGoalPerc"]) {
+  result = await request(path);
+  assert.equal(result.response.status, 400, path);
+}
+result = await request("/player-profile?player_id=1");
+assert.equal(result.response.status, 200);
+assert.ok(!result.body.available_stats.includes("centrePassToGoalPerc"));
+result = await request("/query", { method: "POST", body: JSON.stringify({ builder_source: true, shape: "record", stat: "timeInPossession" }) });
+assert.equal(result.response.status, 400);
+for (const path of ["/query", "/query/parse"]) {
+  for (const question of ["Which players have the highest percentage of goals in 2025?", "Which players have the highest per cent of goals in 2025?", "Which players have the highest ratio of goals in 2025?"]) {
+    result = await request(path, { method: "POST", body: JSON.stringify({ question }) });
+    assert.equal(result.response.status, 200);
+    assert.equal(result.body.status, "unsupported");
+    assert.ok(!result.body.rows?.length);
+  }
+}
 
 result = await request("/players?limit=1");
 assert.equal(result.response.status, 200);
@@ -85,9 +106,40 @@ result = await request("/international/leaders?type=team&stat=points");
 assert.equal(result.response.status, 200);
 assert.match(result.body.coverage_note, /recorded final match scores/i);
 assert.deepEqual(result.body.leaders.map((row) => [row.squad_id, row.total_value]), [[901, 447], [903, 299], [902, 129]]);
+result = await request("/international/meta");
+assert.equal(result.response.status, 200);
+assert.ok(result.body.team_stats.includes("goalShootingPercentage"));
+assert.ok(!result.body.team_stats.includes("timeInPossession"));
+assert.ok(!result.body.player_stats.includes("centrePassToGoalPerc"));
+result = await request("/international/leaders?type=player&stat=centrePassToGoalPerc");
+assert.equal(result.response.status, 200);
+assert.deepEqual(result.body.leaders, []);
+for (const mode of ["total", "average"]) {
+  result = await request(`/international/leaders?type=team&stat=goalShootingPercentage&stat_mode=${mode}`);
+  assert.equal(result.response.status, 200);
+  assert.deepEqual(result.body.stat_mode, ["pooled"]);
+  assert.match(result.body.coverage_note, /pools recorded goals and attempts/i);
+  assert.deepEqual(result.body.leaders.map((row) => [row.squad_id, row.total_value, row.goals, row.attempts, row.match_count, row.rank]), [
+    [903, 75, 60, 80, 1, 1], [901, 70.55, 194, 275, 3, 2], [902, 67.22, 121, 180, 2, 3]
+  ]);
+}
+result = await request("/international/season-totals-series?stat=goalShootingPercentage&stat_mode=average");
+assert.equal(result.response.status, 200);
+assert.match(result.body.coverage_note, /both teams have valid pairs/i);
+assert.deepEqual(result.body.data.map((row) => [row.season, row.value, row.metric, row.goals, row.attempts, row.matches_played]), [
+  [2022, 65.71, "pooled", 115, 175, 1], [2023, 69.44, "pooled", 125, 180, 1], [2024, 75, "pooled", 135, 180, 1]
+]);
+result = await request("/international/team-season-series?stat=goalShootingPercentage");
+assert.equal(result.response.status, 200);
+assert.ok(result.body.data.every((row) => row.metric === "pooled" && row.goals >= 0 && row.attempts > 0));
+assert.deepEqual(result.body.data.map((row) => [row.season, row.squad_id, row.value]), [
+  [2022, 901, 80], [2022, 902, 55], [2023, 901, 65], [2023, 903, 75], [2024, 901, 69], [2024, 902, 82.5]
+]);
 for (const endpoint of ["leaders?type=team&", "season-totals-series?", "team-season-series?"]) {
-  result = await request(`/international/${endpoint}stat=centrePassToGoalPerc`);
-  assert.equal(result.response.status, 400);
+  for (const stat of ["centrePassToGoalPerc", "timeInPossession"]) {
+    result = await request(`/international/${endpoint}stat=${stat}`);
+    assert.equal(result.response.status, 400);
+  }
 }
 result = await request("/international/player-season-series?stat=goals");
 assert.equal(result.response.status, 200);
@@ -135,6 +187,12 @@ result = await request("/international/query", {
 assert.equal(result.response.status, 200);
 assert.equal(result.body.intent_type, "team_wins");
 assert.match(result.body.coverage_note, /completed fixtures/i);
+for (const question of ["Which team has the highest percentage of wins against New Zealand?", "Which team has the highest per cent of wins against New Zealand?", "Which team has the highest ratio of wins against New Zealand?"]) {
+  result = await request("/international/query", { method: "POST", body: JSON.stringify({ question }) });
+  assert.equal(result.response.status, 200);
+  assert.equal(result.body.status, "unsupported");
+  assert.deepEqual(result.body.rows, []);
+}
 
 result = await request("/summary?season=2025");
 assert.equal(result.response.status, 200);
@@ -174,6 +232,14 @@ result = await request("/ask", {
   body: JSON.stringify({ domain: [], question: "Is this malformed?" })
 });
 assert.equal(result.response.status, 400);
+for (const question of ["Which team has the highest goal shooting percentage?", "Which team had the highest percentage of goals from gain?", "What was Australia's highest Goal Shooting % in a match?"]) {
+  result = await request("/ask", { method: "POST", body: JSON.stringify({ domain: "international", question }) });
+  assert.equal(result.response.status, 200);
+  assert.equal(result.body.action, "unsupported");
+  assert.equal(result.body.reason, "percentage_not_supported_in_ask");
+  assert.ok(result.body.query_budget.used <= 3);
+  assert.deepEqual(result.body.rows, []);
+}
 
 // Standalone typed drafts use the same evidence executor without parsing prose.
 const playerCountDraft = {

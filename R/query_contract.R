@@ -11,6 +11,19 @@ QUERY_CONTRACT_FIELDS <- c(
   "logical_operator", "scope", "limit"
 )
 
+query_contract_is_percentage_stat <- function(stat) {
+  stat <- as.character(stat)
+  !is.na(stat) & (grepl("perc", stat, ignore.case = TRUE) | stat %in% c("timeInPossession", "missedShotConversion"))
+}
+
+query_contract_is_percentage_question <- function(question) {
+  if (!is.character(question) || length(question) != 1L || is.na(question)) return(FALSE)
+  text <- tolower(question)
+  grepl("[%％]", text, perl = TRUE) ||
+    grepl("\\b(per[[:space:]-]*cent(?:age)?s?|percent(?:age)?s?|proportions?|ratios?|fractions?|accuracy|conversion|goalshootingpercentage)\\b", text, perl = TRUE) ||
+    (grepl("\\brate\\b", text) && grepl("\\b(shooting|scoring|goals?|gains?|turnovers?|wins?)\\b", text))
+}
+
 query_contract_error <- function(reason) {
   structure(
     list(status = "unsupported", reason = as.character(reason)[[1]]),
@@ -106,6 +119,11 @@ validate_query_contract <- function(contract) {
   }
   if (!is.null(contract$stat) && !nzchar(contract$stat)) {
     stop("Stat is required.", call. = FALSE)
+  }
+  if (identical(contract$domain, "domestic") &&
+      (any(query_contract_is_percentage_stat(contract$stat)) ||
+       any(vapply(contract$filters, function(filter) any(query_contract_is_percentage_stat(filter$stat)), logical(1))))) {
+    stop("Percentage statistics need a verified aggregation.", call. = FALSE)
   }
   if (!contract$ranking %in% c("highest", "lowest")) {
     stop("Ranking must be highest or lowest.", call. = FALSE)

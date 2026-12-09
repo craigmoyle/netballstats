@@ -113,6 +113,7 @@ const FALLBACK_PALETTE = ["#C38B59", "#5BA8A0", "#7A6EA0", "#D9705D", "#6FA86B",
 const INT_STAT_GROUPS = {
   goals:                    "Scoring",
   goalAttempts:             "Scoring",
+  goalShootingPercentage:   "Scoring",
   missedGoals:              "Scoring",
   goalAssists:              "Scoring",
   points:                   "Scoring",
@@ -334,6 +335,21 @@ function statModeDescriptor() {
   return state.filters.statMode === "average" ? "average per match" : "total";
 }
 
+function teamStatModeDescriptor() {
+  return state.filters.teamStat === "goalShootingPercentage" ? "pooled percentage" : statModeDescriptor();
+}
+
+function teamStatCell(stat, row) {
+  const cell = createCell(formatStatLabel(stat));
+  if (stat === "goalShootingPercentage" && row.goals != null && row.attempts != null) {
+    const evidence = document.createElement("span");
+    evidence.className = "table-link__meta";
+    evidence.textContent = `${formatNumber(row.goals)} goals / ${formatNumber(row.attempts)} attempts`;
+    cell.appendChild(evidence);
+  }
+  return cell;
+}
+
 function rankingModeLabel() {
   return state.filters.rankingMode === "lowest" ? "Lowest" : "Highest";
 }
@@ -468,7 +484,7 @@ function renderCompetitionSeasonTable(rows, errorMessage = "") {
     const tr = document.createElement("tr");
     tr.append(
       createCell(String(row.season)),
-      createCell(formatStatLabel(row.stat)),
+      teamStatCell(row.stat, row),
       createCell(formatNumber(intStatValue(row)), "num"),
       createCell(formatNumber(row.matches_played), "num")
     );
@@ -486,7 +502,7 @@ function renderCompetitionSeasonChart(rows, errorMessage = "") {
     }
 
     renderSeasonColumnChart(elements.competitionSeasonChart, rows, {
-      ariaLabel: `International ${statModeDescriptor()} chart by season for ${formatStatLabel(state.filters.teamStat)}`,
+      ariaLabel: `International ${teamStatModeDescriptor()} chart by season for ${formatStatLabel(state.filters.teamStat)}`,
       emptyMessage: "No results for these filters.",
       labelAccessor: (row) => row.season,
       valueAccessor: (row) => intStatValue(row),
@@ -503,7 +519,7 @@ function renderTeamTrendChart(trendRows, errorMessage = "") {
     }
 
     renderTrendChart(elements.teamTrendChart, trendRows, {
-      ariaLabel: `International team season ${statModeDescriptor()} chart for ${formatStatLabel(state.filters.teamStat)}`,
+      ariaLabel: `International team season ${teamStatModeDescriptor()} chart for ${formatStatLabel(state.filters.teamStat)}`,
       emptyMessage: "No results for these filters.",
       singleSeasonMessage: "Choose two or more seasons for a trend.",
       idAccessor: (row) => row.squad_id,
@@ -643,8 +659,8 @@ function updateCompetitionSeasonSummary() {
       `Season context for ${formatStatLabel(state.filters.teamStat)}.`;
   }
   if (elements.competitionValueHeading) {
-    elements.competitionValueHeading.textContent =
-      state.filters.statMode === "average" ? "Avg/match" : "Total";
+    elements.competitionValueHeading.textContent = state.filters.teamStat === "goalShootingPercentage"
+      ? "Pooled %" : state.filters.statMode === "average" ? "Avg/match" : "Total";
   }
   if (elements.competitionSeasonChartTitle) {
     elements.competitionSeasonChartTitle.textContent =
@@ -873,7 +889,9 @@ function describeSeasons(seasons) {
 function renderFilterSummary() {
   if (!elements.filterSummary) return;
   const { seasons, playerStat, teamStat, statMode, rankingMode } = state.filters;
-  const modeLabel = statMode === "average" ? "averages" : "totals";
+  const modeLabel = teamStat === "goalShootingPercentage"
+    ? `player ${statMode === "average" ? "average per match" : "total"}; team pooled percentage`
+    : statMode === "average" ? "averages" : "totals";
   const rankLabel = rankingMode === "lowest" ? "lowest" : "highest";
   const segments = [
     describeSeasons(seasons),
@@ -922,7 +940,9 @@ function buildIntlCitationSegments() {
     describeSeasons(state.filters.seasons),
     `Player stat: ${formatStatLabel(state.filters.playerStat)}`,
     `Team stat: ${formatStatLabel(state.filters.teamStat)}`,
-    state.filters.statMode === "average" ? "Averages" : "Totals",
+    state.filters.teamStat === "goalShootingPercentage"
+      ? `Player: ${statModeDescriptor()}; team: pooled percentage`
+      : state.filters.statMode === "average" ? "Averages" : "Totals",
     state.filters.rankingMode === "lowest" ? "Lowest ranked" : "Highest ranked"
   ];
   if (state.filters.competitions.length) {
@@ -1077,7 +1097,7 @@ async function loadTeamLeaders(seq) {
   clearChart(elements.teamLeadersChart, "Loading team leaders…");
 
   const statLabel  = formatStatLabel(teamStat);
-  const modeLabel  = statMode === "average" ? "average per match" : "total";
+  const modeLabel  = teamStat === "goalShootingPercentage" ? "pooled percentage" : statMode === "average" ? "average per match" : "total";
   const rankPrefix = rankingMode === "lowest" ? "Lowest" : "Top";
 
   if (elements.teamPanelSummary) {
@@ -1085,7 +1105,7 @@ async function loadTeamLeaders(seq) {
       `${rankPrefix} ${modeLabel} ${statLabel} · ${describeSeasons(seasons)}`;
   }
   if (elements.teamValueHeading) {
-    elements.teamValueHeading.textContent = statMode === "average" ? "Avg/match" : "Total";
+    elements.teamValueHeading.textContent = teamStat === "goalShootingPercentage" ? "Pooled %" : statMode === "average" ? "Avg/match" : "Total";
   }
 
   const params = { type: "team", stat: teamStat, stat_mode: statMode, ranking: rankingMode, limit: "10" };
@@ -1108,8 +1128,10 @@ async function loadTeamLeaders(seq) {
     const fragment = document.createDocumentFragment();
     rows.forEach((row, index) => {
       const colour = resolveInternationalColour(row.squad_name, index);
+      const recordedRank = Number(row.rank);
+      const rank = Number.isInteger(recordedRank) && recordedRank > 0 ? recordedRank : index + 1;
       const tr = document.createElement("tr");
-      tr.setAttribute("data-rank", index + 1);
+      tr.setAttribute("data-rank", rank);
       tr.style.setProperty("--row-accent", colour);
 
       const statVal = statMode === "average" ? Number(row.average_value) : Number(row.total_value);
@@ -1117,9 +1139,9 @@ async function loadTeamLeaders(seq) {
       teamTd.dataset.stackPrimary = "true";
 
       tr.append(
-        createCell(String(index + 1)),
+        createCell(String(rank)),
         teamTd,
-        createCell(formatStatLabel(teamStat)),
+        teamStatCell(teamStat, row),
         createCell(formatNumber(statVal), "num"),
         createCell(formatNumber(row.match_count), "num"),
       );

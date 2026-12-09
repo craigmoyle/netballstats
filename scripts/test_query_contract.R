@@ -84,6 +84,14 @@ for (index in seq_len(30L)) {
 
 assert_true(identical(case_count, 1000L), sprintf("Expected 1000 generated cases, got %s", case_count))
 
+for (stat in c("centrePassToGoalPerc", "gainToGoalPerc", "turnoverToGoalPerc", "timeInPossession", "missedShotConversion", "goalShootingPercentage")) {
+  contract <- query_contract(domain = "domestic", shape = "record", subject_type = "teams", stat = stat, scope = "match")
+  assert_true(inherits(contract, "query_contract_error"), paste("Unsafe percentage aggregation must be rejected:", stat))
+}
+unsafe_filter <- query_contract(domain = "domestic", shape = "combination", subject_type = "players",
+  filters = list(list(stat = "timeInPossession", operator = ">=", threshold = 1)), logical_operator = "AND")
+assert_true(inherits(unsafe_filter, "query_contract_error"), "Unsafe percentage combination must be rejected.")
+
 bad_contract <- query_contract(
   domain = "domestic",
   shape = "comparison",
