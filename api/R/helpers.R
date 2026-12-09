@@ -791,7 +791,7 @@ validate_stat <- function(conn, table_name, stat, default_stat = "points") {
 }
 
 apply_metric_value <- function(rows, metric) {
-  rows$metric <- metric
+  rows$metric <- rep(metric, nrow(rows))
   if (!nrow(rows)) {
     rows$value <- numeric(0)
     return(rows)

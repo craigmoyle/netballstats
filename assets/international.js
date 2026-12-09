@@ -204,6 +204,7 @@ const elements = {
   playerLeadersUnavail:     document.getElementById("int-player-leaders-unavailable"),
   teamPanelTitle:           document.getElementById("int-team-panel-title"),
   teamPanelSummary:         document.getElementById("int-team-panel-summary"),
+  teamCoverage:             document.getElementById("int-team-coverage"),
   teamValueHeading:         document.getElementById("int-team-value-heading"),
   teamLeadersBody:          document.getElementById("int-team-leaders-body"),
   teamLeadersUnavail:       document.getElementById("int-team-leaders-unavailable"),
@@ -232,6 +233,7 @@ const elements = {
   competitionSeasonBody:      document.getElementById("int-competition-season-body"),
   competitionSeasonChart:     document.getElementById("int-competition-season-chart"),
   competitionSeasonSummary:   document.getElementById("int-competition-season-summary"),
+  competitionCoverage:        document.getElementById("int-competition-coverage"),
   competitionSeasonChartTitle: document.getElementById("int-competition-season-chart-title"),
   competitionValueHeading:    document.getElementById("int-competition-value-heading"),
   competitionSeasonPanel:     document.getElementById("int-competition-season-panel"),
@@ -272,6 +274,7 @@ function createDeferredPanelState() {
 }
 
 function resetDeferredPanels(queryKey = "") {
+  if (elements.competitionCoverage) elements.competitionCoverage.textContent = "";
   state.deferredPanels = {
     queryKey,
     competition: createDeferredPanelState(),
@@ -623,6 +626,9 @@ async function fetchDeferredPanel(panel, seq) {
     return;
   }
 
+  if (panel === "competition" && elements.competitionCoverage) {
+    elements.competitionCoverage.textContent = payload.coverage_note || "";
+  }
   state.deferredPanels[panel] = {
     status: payload.error ? "error" : "ready",
     data: payload.data || [],
@@ -655,6 +661,7 @@ function updateCompetitionSeasonSummary() {
 }
 
 function renderPlayerLeaderChart(rows = state.results.playerLeaderRows) {
+  const seq = runQuerySeq;
   const chartRows = rows.slice(0, CHART_RANK_LIMIT);
   const rankPrefix = state.filters.rankingMode === "lowest" ? "Lowest" : "Top";
   if (elements.playerLeadersChartTitle) {
@@ -663,6 +670,7 @@ function renderPlayerLeaderChart(rows = state.results.playerLeaderRows) {
   }
 
   void runWithCharts(({ renderHorizontalBarChart }) => {
+    if (seq !== runQuerySeq) return;
     renderHorizontalBarChart(elements.playerLeadersChart, chartRows, {
       ariaLabel: `${rankPrefix} international player leaderboard chart for ${formatStatLabel(state.filters.playerStat)}`,
       emptyMessage: "No results for these filters.",
@@ -674,6 +682,7 @@ function renderPlayerLeaderChart(rows = state.results.playerLeaderRows) {
 }
 
 function renderTeamLeaderChart(rows = state.results.teamLeaderRows) {
+  const seq = runQuerySeq;
   const chartRows = rows.slice(0, CHART_RANK_LIMIT);
   const rankPrefix = state.filters.rankingMode === "lowest" ? "Lowest" : "Top";
   if (elements.teamLeadersChartTitle) {
@@ -682,6 +691,7 @@ function renderTeamLeaderChart(rows = state.results.teamLeaderRows) {
   }
 
   void runWithCharts(({ renderHorizontalBarChart }) => {
+    if (seq !== runQuerySeq) return;
     renderHorizontalBarChart(elements.teamLeadersChart, chartRows, {
       ariaLabel: `${rankPrefix} international team leaderboard chart for ${formatStatLabel(state.filters.teamStat)}`,
       emptyMessage: "No results for these filters.",
@@ -977,9 +987,11 @@ function applyMeta(meta) {
   updateCompetitionSeasonSummary();
 }
 
-async function loadPlayerLeaders() {
+async function loadPlayerLeaders(seq) {
   const { seasons, competitions, playerStat, statMode, rankingMode } = state.filters;
   hideEl(elements.playerLeadersUnavail);
+  if (elements.playerLeadersBody) elements.playerLeadersBody.replaceChildren();
+  clearChart(elements.playerLeadersChart, "Loading player leaders…");
 
   const statLabel  = formatStatLabel(playerStat);
   const modeLabel  = statMode === "average" ? "average per match" : "total";
@@ -999,12 +1011,13 @@ async function loadPlayerLeaders() {
 
   try {
     const response = await fetchJson("/international/leaders", params);
+    if (seq !== runQuerySeq) return;
     const rows = response?.leaders || [];
     state.results.playerLeaderRows = rows;
 
     if (!rows.length) {
       showEl(elements.playerLeadersUnavail);
-      if (elements.playerLeadersBody) elements.playerLeadersBody.replaceChildren();
+      clearChart(elements.playerLeadersChart, "No results for these filters.");
       return;
     }
 
@@ -1034,7 +1047,7 @@ async function loadPlayerLeaders() {
         createCell(String(index + 1)),
         playerTd,
         createTeamCell(row.squad_name || "–", colour),
-        createCell(formatStatLabel(row.stat)),
+        createCell(formatStatLabel(playerStat)),
         createCell(formatNumber(statVal), "num"),
         createCell(formatNumber(row.match_count), "num"),
       );
@@ -1049,13 +1062,19 @@ async function loadPlayerLeaders() {
       renderPlayerLeaderChart(rows);
     }
   } catch {
-    showEl(elements.playerLeadersUnavail);
+    if (seq === runQuerySeq) {
+      showEl(elements.playerLeadersUnavail);
+      clearChart(elements.playerLeadersChart, "Player leaderboard temporarily unavailable.");
+    }
   }
 }
 
-async function loadTeamLeaders() {
+async function loadTeamLeaders(seq) {
   const { seasons, competitions, teamStat, statMode, rankingMode } = state.filters;
   hideEl(elements.teamLeadersUnavail);
+  if (elements.teamCoverage) elements.teamCoverage.textContent = "";
+  if (elements.teamLeadersBody) elements.teamLeadersBody.replaceChildren();
+  clearChart(elements.teamLeadersChart, "Loading team leaders…");
 
   const statLabel  = formatStatLabel(teamStat);
   const modeLabel  = statMode === "average" ? "average per match" : "total";
@@ -1075,12 +1094,14 @@ async function loadTeamLeaders() {
 
   try {
     const response = await fetchJson("/international/leaders", params);
+    if (seq !== runQuerySeq) return;
     const rows = response?.leaders || [];
+    if (elements.teamCoverage) elements.teamCoverage.textContent = response?.coverage_note || "";
     state.results.teamLeaderRows = rows;
 
     if (!rows.length) {
       showEl(elements.teamLeadersUnavail);
-      if (elements.teamLeadersBody) elements.teamLeadersBody.replaceChildren();
+      clearChart(elements.teamLeadersChart, "No results for these filters.");
       return;
     }
 
@@ -1098,7 +1119,7 @@ async function loadTeamLeaders() {
       tr.append(
         createCell(String(index + 1)),
         teamTd,
-        createCell(formatStatLabel(row.stat)),
+        createCell(formatStatLabel(teamStat)),
         createCell(formatNumber(statVal), "num"),
         createCell(formatNumber(row.match_count), "num"),
       );
@@ -1113,19 +1134,24 @@ async function loadTeamLeaders() {
       renderTeamLeaderChart(rows);
     }
   } catch {
-    showEl(elements.teamLeadersUnavail);
+    if (seq === runQuerySeq) {
+      showEl(elements.teamLeadersUnavail);
+      clearChart(elements.teamLeadersChart, "Team leaderboard temporarily unavailable.");
+    }
   }
 }
 
-async function loadMatches() {
+async function loadMatches(seq) {
   const { seasons } = state.filters;
   hideEl(elements.matchesEmpty);
+  if (elements.matchesBody) elements.matchesBody.replaceChildren();
 
   const params = { limit: "10" };
   if (seasons.length > 0) params.seasons = seasons.join(",");
 
   try {
     const response = await fetchJson("/international/matches", params);
+    if (seq !== runQuerySeq) return;
     const matches = response?.matches || [];
 
     if (!matches.length) {
@@ -1180,7 +1206,7 @@ async function loadMatches() {
       syncResponsiveTable(elements.matchesBody.closest("table"));
     }
   } catch {
-    showEl(elements.matchesEmpty);
+    if (seq === runQuerySeq) showEl(elements.matchesEmpty);
   }
 }
 
@@ -1198,7 +1224,7 @@ async function applyFilters() {
     "Calculating team standings…",
   ], { kicker: "Loading", tone: "loading" });
   try {
-    await Promise.all([loadPlayerLeaders(), loadTeamLeaders(), loadMatches()]);
+    await Promise.all([loadPlayerLeaders(seq), loadTeamLeaders(seq), loadMatches(seq)]);
     if (seq !== runQuerySeq) {
       return;
     }

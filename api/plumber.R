@@ -2911,7 +2911,7 @@ function(type = "player", stat = "points", seasons = "", competitions = "", stat
         stat_mode = parsed_stat_mode, ranking = parsed_ranking,
         competition_names = parsed_competitions
       )
-      json_success(res, list(type = "team", stat = stat, stat_mode = parsed_stat_mode, ranking = parsed_ranking, leaders = leaders, coverage_note = jsonlite::unbox(international_player_coverage_note)))
+      json_success(res, list(type = "team", stat = stat, stat_mode = parsed_stat_mode, ranking = parsed_ranking, leaders = leaders, coverage_note = jsonlite::unbox(international_team_note(stat))))
     } else {
       stop("type must be 'player' or 'team'.", call. = FALSE)
     }
@@ -2955,7 +2955,8 @@ function(seasons = "", stat = "points", stat_mode = "total", competitions = "", 
       stat = stat,
       competition_names = parsed_competitions
     )
-    json_success(res, list(data = apply_metric_value(rows, parsed_stat_mode), coverage_note = jsonlite::unbox(international_player_coverage_note)))
+    note <- if (identical(stat, "points")) international_team_points_coverage_note else international_team_season_coverage_note
+    json_success(res, list(data = apply_metric_value(rows, parsed_stat_mode), coverage_note = jsonlite::unbox(note)))
   }, error = function(error) {
     handle_request_error(error, res)
   })
@@ -3031,7 +3032,7 @@ function(seasons = "", stat = "points", stat_mode = "total", ranking = "highest"
       limit = limit,
       competition_names = parsed_competitions
     )
-    json_success(res, list(data = apply_metric_value(rows, parsed_stat_mode), coverage_note = jsonlite::unbox(international_player_coverage_note)))
+    json_success(res, list(data = apply_metric_value(rows, parsed_stat_mode), coverage_note = jsonlite::unbox(international_team_note(stat))))
   }, error = function(error) {
     handle_request_error(error, res)
   })

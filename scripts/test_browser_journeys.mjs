@@ -1512,6 +1512,86 @@ try {
     }
   }
 
+  await page.goto(`http://127.0.0.1:${port}/international/`, { waitUntil: "domcontentloaded" });
+  await page.getByText(/Player and team stats use verified match records/i).waitFor();
+  await page.locator("#int-team-leaders-body tr").first().waitFor();
+  const internationalTeamCells = await page.locator("#int-team-leaders-body tr").first().locator("td").allTextContents();
+  assert.equal(internationalTeamCells[2].trim(), "Points");
+  assert.equal(internationalTeamCells[3].trim(), "72");
+  await page.waitForFunction(() => /recorded final match scores/i.test(document.querySelector("#int-team-coverage")?.textContent || ""));
+  await page.locator('[data-panel="team-leaders"][data-view-mode="chart"]').click();
+  assert.equal(await page.locator("#int-team-coverage").isVisible(), true);
+  await page.locator("#int-competition-season-panel > summary").click();
+  await page.waitForFunction(() => /recorded final match scores/i.test(document.querySelector("#int-competition-coverage")?.textContent || ""));
+  await page.locator('[data-panel="team-leaders"][data-view-mode="table"]').click();
+  await page.locator("#int-archive-filter-desk > summary").click();
+  await page.locator("#int-archive-advanced > summary").click();
+  await page.locator("#int-team-stat").selectOption("goals");
+  await page.waitForFunction(() => /verified team match stats/i.test(document.querySelector("#int-team-coverage")?.textContent || ""));
+  await page.waitForFunction(() => /verified stats for both teams/i.test(document.querySelector("#int-competition-coverage")?.textContent || ""));
+  const goalCells = await page.locator("#int-team-leaders-body tr").first().locator("td").allTextContents();
+  assert.equal(goalCells[2].trim(), "Goals");
+  assert.equal(goalCells[3].trim(), "69");
+  await page.locator("#int-player-leaders-body tr").first().waitFor();
+  const internationalPlayerCells = await page.locator("#int-player-leaders-body tr").first().locator("td").allTextContents();
+  assert.equal(internationalPlayerCells[3].trim(), "Goals");
+  let releaseOldPoints;
+  let failNextTeamRequest = false;
+  let oldPointsFulfilled;
+  const oldPointsDone = new Promise((resolve) => { oldPointsFulfilled = resolve; });
+  const slowTeamResponse = async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("type") !== "team") return route.continue();
+    if (failNextTeamRequest) {
+      failNextTeamRequest = false;
+      return route.fulfill({ status: 503, json: { error: "Team data unavailable" } });
+    }
+    if (url.searchParams.get("stat") === "points") {
+      await new Promise((resolve) => { releaseOldPoints = resolve; });
+      await route.fulfill({ json: { leaders: [{ squad_id: 901, squad_name: "Stale Team", total_value: 999, average_value: 999, match_count: 1 }], coverage_note: "Stale score coverage" } });
+      oldPointsFulfilled();
+      return;
+    }
+    await route.fulfill({ json: { leaders: [{ squad_id: 901, squad_name: "Australian Diamonds", total_value: 69, average_value: 69, match_count: 1 }], coverage_note: "Team totals use verified team match stats." } });
+  };
+  await page.route("**/api/international/leaders?*", slowTeamResponse);
+  if (!await page.locator("#int-archive-filter-desk").evaluate((element) => element.open)) {
+    await page.locator("#int-archive-filter-desk > summary").click();
+  }
+  if (!await page.locator("#int-archive-advanced").evaluate((element) => element.open)) {
+    await page.locator("#int-archive-advanced > summary").click();
+  }
+  await page.locator("#int-team-stat").selectOption("points");
+  const deadline = Date.now() + 15000;
+  while (!releaseOldPoints && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(releaseOldPoints, "The older points request must be in flight.");
+  if (!await page.locator("#int-archive-filter-desk").evaluate((element) => element.open)) {
+    await page.locator("#int-archive-filter-desk > summary").click();
+  }
+  if (!await page.locator("#int-archive-advanced").evaluate((element) => element.open)) {
+    await page.locator("#int-archive-advanced > summary").click();
+  }
+  await page.locator("#int-team-stat").selectOption("goals");
+  await page.waitForFunction(() => /verified team match stats/i.test(document.querySelector("#int-team-coverage")?.textContent || ""));
+  releaseOldPoints();
+  await oldPointsDone;
+  await page.waitForTimeout(200);
+  assert.match(await page.locator("#int-team-coverage").textContent(), /verified team match stats/i);
+  assert.match(await page.locator("#int-team-leaders-body").textContent(), /69/);
+  assert.doesNotMatch(await page.locator("#int-team-leaders-body").textContent(), /Stale Team|999/);
+  failNextTeamRequest = true;
+  if (!await page.locator("#int-archive-filter-desk").evaluate((element) => element.open)) {
+    await page.locator("#int-archive-filter-desk > summary").click();
+  }
+  if (!await page.locator("#int-archive-advanced").evaluate((element) => element.open)) {
+    await page.locator("#int-archive-advanced > summary").click();
+  }
+  await page.locator("#int-team-stat").selectOption("points");
+  await page.locator("#int-team-leaders-unavailable").waitFor();
+  assert.equal(await page.locator("#int-team-leaders-body tr").count(), 0);
+  assert.equal((await page.locator("#int-team-coverage").textContent()).trim(), "");
+  await page.unroute("**/api/international/leaders?*", slowTeamResponse);
+
   await page.goto(`http://127.0.0.1:${port}/international/player/?player_id=9010`, { waitUntil: "domcontentloaded" });
   await page.getByRole("heading", { name: "Liz Watson", exact: true }).waitFor();
   await page.getByText(/Stats and match counts include verified records only/i).waitFor();
