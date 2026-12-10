@@ -14,7 +14,7 @@ Ask a netball question in everyday language. Statsball will either answer from t
 
 1. “Past N years” means the latest N seasons available in the selected archive (and competition slice, if specified), not a calendar-date window. Show the exact seasons used.
 2. A response may use **at most three SQL statements total**, including entity resolution. Cached, versioned metadata may be reused; hidden query fan-out does not count as one operation.
-3. “Team score” means the final score on that match record. Use `matches.home_score` / `away_score` domestically and the corresponding columns in `international_matches` internationally. Do not reconstruct a team score by summing player rows. Super Netball scores already include two-point shots; international scores in the selected catalogues use one-point shots.
+3. “Team score” means the final score on that match record. Use `matches.home_score` / `away_score` domestically and the corresponding columns in `international_matches` internationally. Do not reconstruct a team score by summing player rows. Recorded scores account for each competition's scoring rules, including two-point shots where used.
 4. A player’s `netPoints` is a distinct Champion Data stat. “Player points” means the archive’s scoring measure, not `netPoints`.
 5. If one clarification does not make the question executable within the supported shapes and three-statement budget, open the domain-appropriate builder. Carry forward every understood field and keep the original text editable in the UI.
 6. Interpretation is welcome only when tied to returned data. No causal claims, predictions or freeform statistical claims without evidence.
