@@ -481,6 +481,11 @@ interpret_ask_stats_question <- function(question, domain, catalog) {
   text <- ask_stats_normalize_text(question)
   unsupported <- ask_stats_unsupported_reason(text)
   if (!is.null(unsupported)) return(list(action = "unsupported", reason = unsupported, plan = NULL))
+  if (grepl("[%％]", question, perl = TRUE) ||
+      grepl("\\b(per[[:space:]-]*cent(?:age)?s?|percent(?:age)?s?|proportions?|ratios?|fractions?|accuracy|conversion|goalshootingpercentage)\\b", text, perl = TRUE) ||
+      (grepl("\\brate\\b", text) && grepl("\\b(shooting|scoring|goals?|gains?|turnovers?|wins?)\\b", text))) {
+    return(list(action = "unsupported", reason = "percentage_not_supported_in_ask", plan = NULL))
+  }
 
   day_pattern <- "\\b(?:mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|week ?ends?|week ?days?|days? of (?:the )?week)\\b|\\b(?:on|every|each|by|this|last) (?:the |a )?(?:mon|tue|tues|wed|weds|thu|thur|thurs|fri|sat|sun)\\b"
   day_text <- text

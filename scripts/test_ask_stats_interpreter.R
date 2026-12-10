@@ -36,6 +36,19 @@ catalog <- list(
   competition_seasons = list(`Netball World Cup` = c(2022L, 2025L), `Constellation Cup` = 2023L:2026L)
 )
 
+# Percentage questions must not be reinterpreted as additive counts in Ask.
+for (question in c("Which team has the highest goal shooting percentage?",
+                   "What was Australia's highest Goal Shooting % in a match?",
+                   "Which team had the highest percentage of goals from gain?",
+                   "Which team had the best conversion rate?",
+                   "Which team has the highest per cent of wins against the Swifts?",
+                   "Which team has the highest ratio of wins against the Swifts?",
+                   "Which team has the highest GoalShootingPercentage?",
+                   "Which team has 90％ goal shooting?")) for (domain in c("domestic", "international")) {
+  result <- interpret_ask_stats_question(question, domain, catalog)
+  stopifnot(identical(result$action, "unsupported"), identical(result$reason, "percentage_not_supported_in_ask"), is.null(result$plan))
+}
+
 # A raw inequality must never be normalized into equality, including in handoffs.
 for (question in c(
   "Which players had gains != 0 in 2024?",

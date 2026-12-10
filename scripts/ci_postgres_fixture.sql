@@ -149,6 +149,7 @@ INSERT INTO player_period_stats (
   (1, 101, 'Harbour Hawks', 2025, 1, 5001, 2, 'intercepts', 2),
   (1, 101, 'Harbour Hawks', 2025, 1, 5001, 3, 'intercepts', 2),
   (1, 101, 'Harbour Hawks', 2025, 1, 5001, 4, 'intercepts', 2),
+  (1, 101, 'Harbour Hawks', 2025, 1, 5001, 1, 'centrePassToGoalPerc', 75),
   (2, 202, 'Desert Sparks', 2025, 1, 5001, 1, 'intercepts', 1),
   (2, 202, 'Desert Sparks', 2025, 1, 5001, 2, 'intercepts', 2),
   (2, 202, 'Desert Sparks', 2025, 1, 5001, 3, 'intercepts', 1),
@@ -229,6 +230,10 @@ FROM (VALUES
 ) AS fixture(
   squad_id, squad_name, season, round_number, match_id, period, quarter_goals
 );
+
+INSERT INTO team_period_stats (squad_id, squad_name, season, round_number, match_id, period, stat, value_number) VALUES
+  (101, 'Harbour Hawks', 2025, 1, 5001, 1, 'timeInPossession', 55),
+  (101, 'Harbour Hawks', 2025, 1, 5001, 1, 'centrePassToGoalPerc', 75);
 
 INSERT INTO team_match_stats (
   squad_id, match_id, season, round_number, squad_name, stat, match_value
@@ -333,6 +338,7 @@ INSERT INTO international_player_match_stats (player_id, match_id, squad_id, sea
   (9010, 8803, 901, 2024, 'Australian Diamonds', 'netPoints', 110),
   (9010, 8801, 901, 2022, 'Australian Diamonds', 'goals', 45),
   (9010, 8801, 901, 2022, 'Australian Diamonds', 'intercepts', 0),
+  (9010, 8801, 901, 2022, 'Australian Diamonds', 'centrePassToGoalPerc', 75),
   (9010, 8802, 901, 2023, 'Australian Diamonds', 'goals', 50),
   (9010, 8803, 901, 2024, 'Australian Diamonds', 'goals', 48);
 
@@ -374,9 +380,13 @@ WHERE match_id IN (8801, 8802, 8803, 8810, 8811, 8813, 8814, 8815);
 UPDATE international_matches SET stats_source = 'teamStats' WHERE match_id IN (8801, 8802, 8803);
 INSERT INTO international_team_match_stats (squad_id, match_id, season, squad_name, stat, match_value) VALUES
   (901, 8801, 2022, 'Australian Diamonds', 'goals', 60), (902, 8801, 2022, 'New Zealand', 'goals', 55),
+  (901, 8801, 2022, 'Australian Diamonds', 'goalAttempts', 75), (902, 8801, 2022, 'New Zealand', 'goalAttempts', 100),
   (901, 8802, 2023, 'Australian Diamonds', 'goals', 65), (903, 8802, 2023, 'England', 'goals', 60),
+  (901, 8802, 2023, 'Australian Diamonds', 'goalAttempts', 100), (903, 8802, 2023, 'England', 'goalAttempts', 80),
   (901, 8803, 2024, 'Australian Diamonds', 'goals', 69), (902, 8803, 2024, 'New Zealand', 'goals', 66),
+  (901, 8803, 2024, 'Australian Diamonds', 'goalAttempts', 100), (902, 8803, 2024, 'New Zealand', 'goalAttempts', 80),
   (901, 8812, 2023, 'Australian Diamonds', 'goals', 999),
-  (901, 8801, 2022, 'Australian Diamonds', 'centrePassToGoalPerc', 75);
+  (901, 8801, 2022, 'Australian Diamonds', 'centrePassToGoalPerc', 75),
+  (901, 8801, 2022, 'Australian Diamonds', 'timeInPossession', 55);
 
 COMMIT;

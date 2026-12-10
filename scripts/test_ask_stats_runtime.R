@@ -82,12 +82,14 @@ main <- function() {
   DBI::dbExecute(test_conn, paste(
     "INSERT INTO international_player_match_stats VALUES",
     "(9010, 8812, 2023, 2, 901, 'Australian Diamonds', 'unverifiedOnly', 999),",
-    "(9010, 8802, 2023, 1, 901, 'Australian Diamonds', 'verifiedZero', 0)"
+    "(9010, 8802, 2023, 1, 901, 'Australian Diamonds', 'verifiedZero', 0),",
+    "(9010, 8802, 2023, 1, 901, 'Australian Diamonds', 'centrePassToGoalPerc', 20)"
   ))
   trusted_catalog <- load_ask_stats_catalog(test_conn, "international")
   stopifnot("verifiedZero" %in% trusted_catalog$player_stats,
-            !"unverifiedOnly" %in% trusted_catalog$player_stats)
-  DBI::dbExecute(test_conn, "DELETE FROM international_player_match_stats WHERE stat IN ('unverifiedOnly', 'verifiedZero')")
+            !"unverifiedOnly" %in% trusted_catalog$player_stats,
+            !"centrePassToGoalPerc" %in% trusted_catalog$player_stats)
+  DBI::dbExecute(test_conn, "DELETE FROM international_player_match_stats WHERE stat IN ('unverifiedOnly', 'verifiedZero', 'centrePassToGoalPerc')")
   .ask_stats_cache$entries <- list()
 
   statements <- 0L

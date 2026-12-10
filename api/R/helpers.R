@@ -774,6 +774,9 @@ available_stats <- function(conn, table_name) {
 
 validate_stat <- function(conn, table_name, stat, default_stat = "points") {
   chosen <- stat %||% default_stat
+  if (any(query_contract_is_percentage_stat(chosen))) {
+    stop("Percentage statistics need a verified aggregation.", call. = FALSE)
+  }
   # Fast path: validate against compile-time constants to avoid a DB round-trip
   # for all common stats (covers >95% of requests without touching the DB).
   known <- if (grepl("player", table_name, fixed = TRUE)) DEFAULT_PLAYER_STATS else DEFAULT_TEAM_STATS
@@ -2624,6 +2627,9 @@ fetch_player_profile_stats <- function(conn, player_id) {
       list(player_id = player_id)
     )
 
+    career_stats <- career_stats[!query_contract_is_percentage_stat(career_stats$stat), , drop = FALSE]
+    season_stats <- season_stats[!query_contract_is_percentage_stat(season_stats$stat), , drop = FALSE]
+
     season_squads <- query_rows(
       conn,
       paste(
@@ -2658,18 +2664,16 @@ fetch_player_profile_stats <- function(conn, player_id) {
     ))
   }
 
-  list(
-    mode = "raw",
-    stats_rows = query_rows(
-      conn,
-      paste(
-        "SELECT match_id, season, squad_name, stat, value_number",
-        "FROM player_period_stats",
-        "WHERE player_id = ?player_id AND value_number IS NOT NULL"
-      ),
-      list(player_id = player_id)
-    )
+  stats_rows <- query_rows(
+    conn,
+    paste(
+      "SELECT match_id, season, squad_name, stat, value_number",
+      "FROM player_period_stats",
+      "WHERE player_id = ?player_id AND value_number IS NOT NULL"
+    ),
+    list(player_id = player_id)
   )
+  list(mode = "raw", stats_rows = stats_rows[!query_contract_is_percentage_stat(stats_rows$stat), , drop = FALSE])
 }
 
 fetch_player_season_metric_rows <- function(conn, seasons = NULL, team_id = NULL, round = NULL, stat = "points", search = "") {

@@ -725,6 +725,11 @@ build_meta_payload <- function(conn) {
   seasons <- season_rows$season
   completed_seasons <- seasons[season_rows$completed == 1L]
   observed_player_stats <- if (nrow(season_rows)) jsonlite::fromJSON(season_rows$observed_player_stats[[1]]) else character()
+  observed_player_stats <- observed_player_stats[!query_contract_is_percentage_stat(observed_player_stats)]
+  team_stats <- metadata_stat_catalog(metadata_map, "team_stats_json", DEFAULT_TEAM_STATS)
+  team_stats <- team_stats[!query_contract_is_percentage_stat(team_stats)]
+  player_stats <- metadata_stat_catalog(metadata_map, "player_stats_json", DEFAULT_PLAYER_STATS)
+  player_stats <- player_stats[!query_contract_is_percentage_stat(player_stats)]
   teams <- query_rows(
     conn,
     "SELECT squad_id, squad_name, squad_code, squad_colour FROM teams ORDER BY squad_name"
@@ -736,8 +741,8 @@ build_meta_payload <- function(conn) {
     completed_seasons = completed_seasons,
     builder_player_stats = observed_player_stats,
     teams = teams,
-    team_stats = metadata_stat_catalog(metadata_map, "team_stats_json", DEFAULT_TEAM_STATS),
-    player_stats = metadata_stat_catalog(metadata_map, "player_stats_json", DEFAULT_PLAYER_STATS),
+    team_stats = team_stats,
+    player_stats = player_stats,
     build_mode = meta_json_scalar(metadata_map[["build_mode"]], default = "production"),
     refreshed_at = meta_json_scalar(metadata_map[["refreshed_at"]]),
     telemetry = list(
@@ -2193,6 +2198,10 @@ function(req, res, question = "", limit = "12", builder_source = FALSE, shape = 
       }
     }
 
+    if (query_contract_is_percentage_question(question)) {
+      return(list(status = jsonlite::unbox("unsupported"), reason = jsonlite::unbox("Percentage questions are not supported here."), rows = list()))
+    }
+
     if (isTRUE(builder_source)) {
       contract <- query_contract_from_domestic_builder(list(
         shape = shape,
@@ -2311,6 +2320,11 @@ function(req, res) {
         success = jsonlite::unbox(FALSE),
         error = jsonlite::unbox("'question' field must be a non-empty string.")
       ))
+    }
+
+    if (query_contract_is_percentage_question(question_text)) {
+      return(list(success = jsonlite::unbox(FALSE), status = jsonlite::unbox("unsupported"),
+                  error_message = jsonlite::unbox("Percentage questions are not supported here.")))
     }
 
     parse_result <- preview_ask_the_stats_parse(question_text)
@@ -2911,7 +2925,8 @@ function(type = "player", stat = "points", seasons = "", competitions = "", stat
         stat_mode = parsed_stat_mode, ranking = parsed_ranking,
         competition_names = parsed_competitions
       )
-      json_success(res, list(type = "team", stat = stat, stat_mode = parsed_stat_mode, ranking = parsed_ranking, leaders = leaders, coverage_note = jsonlite::unbox(international_team_note(stat))))
+      result_mode <- if (identical(stat, international_pooled_team_stat)) "pooled" else parsed_stat_mode
+      json_success(res, list(type = "team", stat = stat, stat_mode = result_mode, ranking = parsed_ranking, leaders = leaders, coverage_note = jsonlite::unbox(international_team_note(stat))))
     } else {
       stop("type must be 'player' or 'team'.", call. = FALSE)
     }
@@ -2955,8 +2970,9 @@ function(seasons = "", stat = "points", stat_mode = "total", competitions = "", 
       stat = stat,
       competition_names = parsed_competitions
     )
-    note <- if (identical(stat, "points")) international_team_points_coverage_note else international_team_season_coverage_note
-    json_success(res, list(data = apply_metric_value(rows, parsed_stat_mode), coverage_note = jsonlite::unbox(note)))
+    note <- if (identical(stat, international_pooled_team_stat)) international_team_shooting_season_note else if (identical(stat, "points")) international_team_points_coverage_note else international_team_season_coverage_note
+    result_mode <- if (identical(stat, international_pooled_team_stat)) "pooled" else parsed_stat_mode
+    json_success(res, list(data = apply_metric_value(rows, result_mode), coverage_note = jsonlite::unbox(note)))
   }, error = function(error) {
     handle_request_error(error, res)
   })
@@ -3032,7 +3048,8 @@ function(seasons = "", stat = "points", stat_mode = "total", ranking = "highest"
       limit = limit,
       competition_names = parsed_competitions
     )
-    json_success(res, list(data = apply_metric_value(rows, parsed_stat_mode), coverage_note = jsonlite::unbox(international_team_note(stat))))
+    result_mode <- if (identical(stat, international_pooled_team_stat)) "pooled" else parsed_stat_mode
+    json_success(res, list(data = apply_metric_value(rows, result_mode), coverage_note = jsonlite::unbox(international_team_note(stat))))
   }, error = function(error) {
     handle_request_error(error, res)
   })

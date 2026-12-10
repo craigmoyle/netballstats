@@ -221,6 +221,7 @@ function unsupportedMessage(reason) {
   if (reason === "not_evidence_backed_by_archive") {
     return "The archive cannot answer that question from match evidence.";
   }
+  if (reason === "percentage_not_supported_in_ask") return `Percentage questions aren't supported in Ask. For ${formatStatLabel("goalShootingPercentage")}, use the international leaderboard.`;
   if (reason === "question_too_long") return "The question must be 500 characters or fewer.";
   return "That question cannot be answered from this archive.";
 }

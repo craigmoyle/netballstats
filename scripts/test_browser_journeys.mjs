@@ -1535,6 +1535,57 @@ try {
   await page.locator("#int-player-leaders-body tr").first().waitFor();
   const internationalPlayerCells = await page.locator("#int-player-leaders-body tr").first().locator("td").allTextContents();
   assert.equal(internationalPlayerCells[3].trim(), "Goals");
+  const openInternationalFilters = async () => {
+    if (!await page.locator("#int-archive-filter-desk").evaluate((element) => element.open)) {
+      await page.locator("#int-archive-filter-desk > summary").click();
+    }
+    if (!await page.locator("#int-archive-advanced").evaluate((element) => element.open)) {
+      await page.locator("#int-archive-advanced > summary").click();
+    }
+  };
+  await openInternationalFilters();
+  await page.locator("#int-team-stat").selectOption("goalShootingPercentage");
+  await page.waitForFunction(() => /pools recorded goals and attempts/i.test(document.querySelector("#int-team-coverage")?.textContent || ""));
+  await page.waitForFunction(() => /both teams have valid pairs/i.test(document.querySelector("#int-competition-coverage")?.textContent || ""));
+  const pooledCells = await page.locator("#int-team-leaders-body tr").first().locator("td").allTextContents();
+  assert.match(pooledCells[2], /Goal Shooting %.*66 goals \/ 80 attempts/);
+  assert.equal(pooledCells[3].trim(), "82.5");
+  assert.equal((await page.locator("#int-team-value-heading").textContent()).trim(), "Pooled %");
+  await page.waitForFunction(() => /team: pooled percentage/i.test(document.querySelector("#int-archive-citation-text")?.textContent || ""));
+  assert.match(await page.locator("#int-active-filter-summary").textContent(), /team pooled percentage/i);
+  const pooledSeasonCells = await page.locator("#int-competition-season-body tr").first().locator("td").allTextContents();
+  assert.match(pooledSeasonCells[1], /135 goals \/ 180 attempts/);
+  assert.equal(pooledSeasonCells[2].trim(), "75");
+  await openInternationalFilters();
+  const pooledAverageResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/international/leaders" && url.searchParams.get("type") === "team" &&
+      url.searchParams.get("stat") === "goalShootingPercentage" && url.searchParams.get("stat_mode") === "average";
+  });
+  await page.locator("#int-stat-mode").selectOption("average");
+  await pooledAverageResponse;
+  await page.waitForFunction(() => /pools recorded goals and attempts/i.test(document.querySelector("#int-team-coverage")?.textContent || ""));
+  assert.equal((await page.locator("#int-team-value-heading").textContent()).trim(), "Pooled %");
+  assert.match(await page.locator("#int-archive-citation-text").textContent(), /player: average per match.*team: pooled percentage/i);
+  assert.equal((await page.locator("#int-team-leaders-body tr").first().locator("td").nth(3).textContent()).trim(), "82.5");
+  const tiedRates = async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("type") !== "team" || url.searchParams.get("stat") !== "goalShootingPercentage") return route.continue();
+    await route.fulfill({ json: { coverage_note: "Goal Shooting % pools recorded goals and attempts.", leaders: [
+      { squad_id: 901, squad_name: "Tie A", rank: 1, total_value: 75, average_value: 75, match_count: 1, goals: 30, attempts: 40 },
+      { squad_id: 902, squad_name: "Tie B", rank: 1, total_value: 75, average_value: 75, match_count: 1, goals: 75, attempts: 100 },
+      { squad_id: 903, squad_name: "Third", rank: 3, total_value: 70, average_value: 70, match_count: 1, goals: 7, attempts: 10 }
+    ] } });
+  };
+  await page.route("**/api/international/leaders?*", tiedRates);
+  await openInternationalFilters();
+  await page.locator("#int-stat-mode").selectOption("total");
+  await page.waitForFunction(() => document.querySelectorAll("#int-team-leaders-body tr").length === 3 && document.querySelector("#int-team-leaders-body")?.textContent.includes("Tie A"));
+  assert.deepEqual((await page.locator("#int-team-leaders-body tr td:first-child").allTextContents()).map((value) => value.trim()), ["1", "1", "3"]);
+  await page.unroute("**/api/international/leaders?*", tiedRates);
+  await openInternationalFilters();
+  await page.locator("#int-team-stat").selectOption("goals");
+  await page.waitForFunction(() => /verified team match stats/i.test(document.querySelector("#int-team-coverage")?.textContent || ""));
   let releaseOldPoints;
   let failNextTeamRequest = false;
   let oldPointsFulfilled;
@@ -1555,22 +1606,12 @@ try {
     await route.fulfill({ json: { leaders: [{ squad_id: 901, squad_name: "Australian Diamonds", total_value: 69, average_value: 69, match_count: 1 }], coverage_note: "Team totals use verified team match stats." } });
   };
   await page.route("**/api/international/leaders?*", slowTeamResponse);
-  if (!await page.locator("#int-archive-filter-desk").evaluate((element) => element.open)) {
-    await page.locator("#int-archive-filter-desk > summary").click();
-  }
-  if (!await page.locator("#int-archive-advanced").evaluate((element) => element.open)) {
-    await page.locator("#int-archive-advanced > summary").click();
-  }
+  await openInternationalFilters();
   await page.locator("#int-team-stat").selectOption("points");
   const deadline = Date.now() + 15000;
   while (!releaseOldPoints && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.ok(releaseOldPoints, "The older points request must be in flight.");
-  if (!await page.locator("#int-archive-filter-desk").evaluate((element) => element.open)) {
-    await page.locator("#int-archive-filter-desk > summary").click();
-  }
-  if (!await page.locator("#int-archive-advanced").evaluate((element) => element.open)) {
-    await page.locator("#int-archive-advanced > summary").click();
-  }
+  await openInternationalFilters();
   await page.locator("#int-team-stat").selectOption("goals");
   await page.waitForFunction(() => /verified team match stats/i.test(document.querySelector("#int-team-coverage")?.textContent || ""));
   releaseOldPoints();
@@ -1580,17 +1621,17 @@ try {
   assert.match(await page.locator("#int-team-leaders-body").textContent(), /69/);
   assert.doesNotMatch(await page.locator("#int-team-leaders-body").textContent(), /Stale Team|999/);
   failNextTeamRequest = true;
-  if (!await page.locator("#int-archive-filter-desk").evaluate((element) => element.open)) {
-    await page.locator("#int-archive-filter-desk > summary").click();
-  }
-  if (!await page.locator("#int-archive-advanced").evaluate((element) => element.open)) {
-    await page.locator("#int-archive-advanced > summary").click();
-  }
+  await openInternationalFilters();
   await page.locator("#int-team-stat").selectOption("points");
   await page.locator("#int-team-leaders-unavailable").waitFor();
   assert.equal(await page.locator("#int-team-leaders-body tr").count(), 0);
   assert.equal((await page.locator("#int-team-coverage").textContent()).trim(), "");
   await page.unroute("**/api/international/leaders?*", slowTeamResponse);
+
+  await page.goto(`http://127.0.0.1:${port}/international/query/`, { waitUntil: "domcontentloaded" });
+  await page.getByLabel("Ask a question", { exact: true }).fill("Which team has the highest goal shooting percentage?");
+  await page.getByRole("button", { name: "Submit question" }).click();
+  await page.getByText(/Percentage questions aren't supported in Ask\. For Goal Shooting %, use the international leaderboard\./i).first().waitFor();
 
   await page.goto(`http://127.0.0.1:${port}/international/player/?player_id=9010`, { waitUntil: "domcontentloaded" });
   await page.getByRole("heading", { name: "Liz Watson", exact: true }).waitFor();
