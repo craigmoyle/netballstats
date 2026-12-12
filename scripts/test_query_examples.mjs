@@ -1,67 +1,34 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import path from "node:path";
 
-const repoRoot = process.cwd();
-const html = readFileSync(path.join(repoRoot, "query", "index.html"), "utf8");
-
-const expectedExamples = [
-  {
-    question: "Grace Nweke goal assists across 2023, 2024, 2025",
-    intentType: "trend"
-  },
-  {
-    question: "Vixens vs Swifts goal assists in 2025",
-    intentType: "comparison"
-  },
-  {
-    question: "Highest single-game intercepts all time",
-    intentType: "record"
+const cases = readFileSync("scripts/fixtures/ask-stats-v1.jsonl", "utf8")
+  .trim().split(/\r?\n/).map((line) => JSON.parse(line));
+const examples = [];
+for (const [domain, file] of [["domestic", "query/index.html"], ["international", "international/query/index.html"]]) {
+  const html = readFileSync(file, "utf8");
+  const questions = [...html.matchAll(/data-example="([^"]+)"/g)].map((match) => match[1]);
+  assert.ok(questions.length >= 2, `Expected at least two ${domain} examples.`);
+  for (const question of questions) {
+    const fixture = cases.find((entry) => entry.domain === domain && entry.question === question);
+    assert.equal(fixture?.expected.action, "answer", `Example must be a supported corpus question: ${question}`);
+    examples.push({ domain, question });
   }
-];
-
-const expectedApiQuestions = [
-  ...expectedExamples,
-  {
-    question: "Which teams had the lowest general play turnovers in 2025?",
-    intentType: "lowest"
-  }
-];
-
-const exampleMatches = [...html.matchAll(/data-example="([^"]+)"/g)].map((match) => match[1]);
-
-for (const example of expectedExamples) {
-  assert(
-    exampleMatches.includes(example.question),
-    `Expected query page to include ready-made example: "${example.question}".`
-  );
 }
 
 const baseUrlArg = process.argv.find((value) => value.startsWith("--base-url="));
-const baseUrl = baseUrlArg ? baseUrlArg.slice("--base-url=".length).replace(/\/$/, "") : null;
-
-if (!baseUrl) {
-  throw new Error("Pass --base-url=<api-root> to verify example questions against a running API.");
+if (baseUrlArg) {
+  const baseUrl = baseUrlArg.slice("--base-url=".length).replace(/\/$/, "");
+  for (const example of examples) {
+    const response = await fetch(`${baseUrl}/ask`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(example)
+    });
+    assert.equal(response.status, 200, `Example request failed: ${example.question}`);
+    const result = await response.json();
+    assert.equal(result.action, "answer", `Example did not answer: ${example.question}`);
+    assert.equal(result.status, "supported", `Example was not supported: ${example.question}`);
+    assert.ok(result.query_budget.used <= 3, `Example exceeded its query budget: ${example.question}`);
+  }
 }
-
-for (const example of expectedApiQuestions) {
-  const url = new URL(`${baseUrl}/query`);
-  url.searchParams.set("question", example.question);
-
-  const response = await fetch(url);
-  assert.equal(response.ok, true, `Expected ${example.question} to return HTTP 200.`);
-
-  const payload = await response.json();
-  assert.equal(
-    payload.status,
-    "supported",
-    `Expected "${example.question}" to return status \"supported\".`
-  );
-  assert.equal(
-    payload.intent_type ?? payload.parsed?.intent_type,
-    example.intentType,
-    `Expected "${example.question}" to resolve as ${example.intentType}.`
-  );
-}
-
-console.log("Query example verification passed.");
+console.log(`Query example checks passed for ${examples.length} corpus-backed examples${baseUrlArg ? " against the API" : ""}.`);

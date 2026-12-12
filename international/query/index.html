@@ -64,7 +64,7 @@
         <form id="query-form" class="query-form" role="search">
           <label for="question-input" class="query-form__label">Ask a question</label>
           <div class="query-form__input-wrapper">
-            <input type="text" id="question-input" class="query-form__input" placeholder="e.g. Who has the most points for the Diamonds?" maxlength="500" autocomplete="off" autocapitalize="sentences">
+            <input type="text" id="question-input" class="query-form__input" placeholder="e.g. Who had the most goal assists for the Diamonds in 2023?" maxlength="500" autocomplete="off" autocapitalize="sentences">
             <button type="submit" class="query-form__submit" aria-label="Submit question">
               <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="22" y1="2" x2="11" y2="13"></line>
@@ -74,6 +74,7 @@
           </div>
         </form>
         
+        <button type="button" id="query-clear" class="button button--ghost">Clear question</button>
         <button type="button" id="comparison-start" class="button button--ghost" aria-controls="comparison-panel" aria-expanded="false">Start a new team score comparison</button>
         <section id="comparison-panel" class="query-builder" aria-labelledby="comparison-heading" hidden>
           <div class="results-panel">
@@ -94,14 +95,12 @@
           </div>
         </section>
 
-        <div id="query-help" class="query-help" hidden>
-          <p class="query-help__title">Try asking:</p>
-          <ul class="query-help__examples">
-            <li>"Who has the most points for the Diamonds?"</li>
-            <li>"What was Liz Watson's highest scoring game?"</li>
-            <li>"Which team has the most wins against New Zealand?"</li>
-            <li>"Show me players with over 100 intercepts"</li>
-          </ul>
+        <div id="query-help" class="query-help">
+          <p class="query-help__title">Choose an example to run it as written:</p>
+          <div class="example-strip" role="group" aria-label="Example questions">
+            <button type="button" class="example-chip" data-example="What was the Diamonds' highest match score in the past five years?">What was the Diamonds' highest match score in the past five years?</button>
+            <button type="button" class="example-chip" data-example="Who had the most goal assists for the Diamonds in 2023?">Who had the most goal assists for the Diamonds in 2023?</button>
+          </div>
         </div>
         
         <div id="query-results" class="query-results" hidden>

@@ -122,6 +122,7 @@ jobs:
           docker run --rm netballstats-api:ci Rscript scripts/build_international_database_test.R
           docker run --rm netballstats-api:ci Rscript scripts/test_build_database_memory_guard.R
           docker run --rm netballstats-api:ci Rscript scripts/test_player_reference_data.R
+          docker run --rm netballstats-api:ci Rscript scripts/test_player_directory_sqlite.R
           docker run --rm netballstats-api:ci Rscript scripts/test_bootstrap_fixtures.R
 
       - name: Start API against disposable PostgreSQL
@@ -189,7 +190,9 @@ jobs:
       - name: Run 48-case Ask the Stats live corpus
         env:
           NETBALL_STATS_API_BASE_URL: http://127.0.0.1:18089
-        run: npm run test:ask-corpus
+        run: |
+          npm run test:ask-corpus
+          node scripts/test_query_examples.mjs --base-url="$NETBALL_STATS_API_BASE_URL"
 
       - name: Run 48-case Ask the Stats browser corpus
         env:

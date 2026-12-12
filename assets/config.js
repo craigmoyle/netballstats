@@ -109,7 +109,7 @@
     goalAttempts: "G Att",
     goalShootingPercentage: "Goal %",
     goalMisses: "G Miss",
-    goals: "Points",
+    goals: "Goals",
     goals1: "1Pt G",
     goals2: "SS",
     goalsFromCentrePass: "GfCP",
@@ -169,6 +169,107 @@
       return "";
     }
     return STAT_ABBREV_OVERRIDES[normalized] || formatStatLabel(normalized);
+  }
+
+  const STAT_DISCOVERY_GROUPS = {
+    Scoring: ["points", "goals", "goal1", "goal2", "goals1", "goals2", "goalAttempts", "goalMisses", "missedGoals", "attempts1", "attempts2", "goal_from_zone1", "goal_from_zone2", "attempt_from_zone1", "attempt_from_zone2", "goalShootingPercentage", "goalsFromCentrePass", "goalsFromGain", "goalsFromTurnovers"],
+    Creation: ["feeds", "feedWithAttempt", "goalAssists", "centrePassReceives", "secondPhaseReceive", "disposals", "passes", "possessions", "possessionChanges", "timeInPossession"],
+    Defence: ["gain", "intercepts", "deflections", "deflectionWithGain", "deflectionWithNoGain", "deflectionPossessionGain", "rebounds", "offensiveRebounds", "defensiveRebounds", "pickups"],
+    Discipline: ["penalties", "contactPenalties", "obstructionPenalties", "generalPlayTurnovers", "turnovers", "unforcedTurnovers", "turnoverHeld", "missedGoalTurnover", "interceptPassThrown", "offsides"]
+  };
+  const STAT_DISCOVERY_ALIASES = {
+    points: "score scoring pts", goals: "shots scored shooting", netPoints: "net points impact rating",
+    goal1: "one point shot", goal2: "super shot two point", feeds: "feed circle passes",
+    goalAssists: "assist assists pass goal", feedWithAttempt: "feed shot attempt", intercepts: "interception intercept", gain: "gains possession"
+  };
+  const STAT_DEFINITIONS = {
+    goals: "Goals made, counted as shots rather than match points.",
+    goal1: "Successful 1-point shots.",
+    goal2: "Successful 2-point super shots.",
+    goalAttempts: "Shots attempted at goal.",
+    goalShootingPercentage: "Goals made as a percentage of attempts.",
+    netPoints: "A weighted measure of on-court contribution, not match score.",
+    feeds: "Passes into the goal circle to a shooter.",
+    goalAssists: "Passes leading directly to a goal.",
+    feedWithAttempt: "Feeds followed by a shot attempt.",
+    centrePassReceives: "Receives from a centre pass.",
+    gain: "Possession gained from the opposition.",
+    intercepts: "Opposition passes intercepted.",
+    deflections: "Touches that deflect an opposition pass.",
+    penalties: "Penalties conceded."
+  };
+
+  function createStatPicker({ select, search, note, scope, entity }) {
+    let stats = [];
+    let result = null;
+    let matches = [];
+
+    function updateNote() {
+      if (!note || !select) return;
+      const stat = select.value;
+      const definition = stat === "points"
+        ? entity === "team" ? "Match scoring points from final scores."
+          : scope === "domestic" ? "Scoring points: 1-point goals plus twice the super shots." : "Recorded scoring points."
+        : STAT_DEFINITIONS[stat] || "";
+      const searchMessage = search?.value.trim() && !matches.length ? "No matching stats. Current selection retained." : "";
+      const resultMessage = result?.empty
+        ? result.filtered ? "No results for current filters." : scope === "international" ? "No verified results for this season scope." : "No recorded results for this season scope."
+        : "";
+      note.textContent = [definition, searchMessage, resultMessage].filter(Boolean).join(" ");
+    }
+
+    function refresh() {
+      if (!select) return;
+      const selected = select.value;
+      const query = (search?.value || "").trim().toLowerCase();
+      matches = stats.filter((stat) => `${stat} ${formatStatLabel(stat)} ${STAT_DISCOVERY_ALIASES[stat] || ""}`.toLowerCase().includes(query));
+      select.replaceChildren();
+      if (selected && stats.includes(selected) && !matches.includes(selected)) {
+        const group = document.createElement("optgroup");
+        group.label = "Current selection";
+        const option = document.createElement("option");
+        option.value = selected;
+        option.textContent = formatStatLabel(selected);
+        group.appendChild(option);
+        select.appendChild(group);
+      }
+      const groups = new Map([...Object.keys(STAT_DISCOVERY_GROUPS), "Other"].map((name) => [name, []]));
+      matches.forEach((stat) => {
+        const group = Object.keys(STAT_DISCOVERY_GROUPS).find((name) => STAT_DISCOVERY_GROUPS[name].includes(stat)) || "Other";
+        groups.get(group).push(stat);
+      });
+      groups.forEach((items, name) => {
+        if (!items.length) return;
+        const group = document.createElement("optgroup");
+        group.label = name;
+        items.forEach((stat) => {
+          const option = document.createElement("option");
+          option.value = stat;
+          option.textContent = formatStatLabel(stat);
+          group.appendChild(option);
+        });
+        select.appendChild(group);
+      });
+      if (stats.includes(selected)) select.value = selected;
+      updateNote();
+    }
+
+    search?.addEventListener("input", refresh);
+    return {
+      setStats(values) { stats = [...values]; result = null; refresh(); },
+      refresh,
+      setResult(value) { result = value; updateNote(); }
+    };
+  }
+
+  function renderArchiveFilterChips(container, labels) {
+    if (!container) return;
+    container.replaceChildren(...labels.map((label) => {
+      const chip = document.createElement("span");
+      chip.className = "archive-filter-chip";
+      chip.textContent = label;
+      return chip;
+    }));
   }
 
   function statPrefersLowerValue(stat) {
@@ -596,13 +697,21 @@
 
     openButton.addEventListener("click", () => {
       filterDesk.open = true;
-      filterDesk.scrollIntoView({ behavior: "smooth", block: "start" });
-      openButton.blur();
+      const rail = openButton.closest(".archive-filter-rail");
+      if (rail) {
+        const top = parseFloat(window.getComputedStyle(rail).top) || 0;
+        filterDesk.style.scrollMarginTop = `${rail.getBoundingClientRect().height + top + 8}px`;
+      }
+      const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      filterDesk.scrollIntoView({ behavior: reducedMotion ? "instant" : "smooth", block: "start" });
+      filterDesk.querySelector("summary")?.focus({ preventScroll: true });
     });
   }
 
   function bindSeasonChoiceKeyboard(container) {
-    if (!container || container.dataset.seasonKeyboardBound === "true") {
+    if (!container) return;
+    if (container.dataset.seasonKeyboardBound === "true") {
+      container.querySelectorAll("label.season-choice").forEach((label, index) => { label.tabIndex = index === 0 ? 0 : -1; });
       return;
     }
 
@@ -2166,6 +2275,7 @@
       bindArchiveFilterRailOpen,
       clearEmptyTableState,
       clearStatusTimers,
+      createStatPicker,
       cycleStatusBanner,
       debounce,
       fetchJson,
@@ -2193,6 +2303,7 @@
       playerProfileUrl,
       renderCheckboxChoices,
       renderEmptyTableRow,
+      renderArchiveFilterChips,
       renderSeasonCheckboxes,
       setCheckedValues,
       ensureChartsModule,

@@ -94,7 +94,7 @@
                   id="question-input"
                   name="question"
                   maxlength="220"
-                  placeholder="How many times has Grace Nweke scored 50 points or more against the Vixens?"
+                  placeholder="What was the Melbourne Vixens' highest match score in 2025?"
                   aria-describedby="query-hint"
                 ></textarea>
                 <div class="query-submit-stack">
@@ -103,7 +103,7 @@
                 </div>
               </div>
               <div class="query-input-meta">
-                <p id="query-hint" class="query-hint">Start with a player or team, name the stat, then ask for a count, record, comparison, or trend.</p>
+                <p id="query-hint" class="query-hint" aria-live="polite">Ask about a player or team, a stat and a season, or try an example below.</p>
                 <p id="question-character-count" class="query-character-count" aria-live="polite">0 / 220 characters</p>
               </div>
               <div class="query-input-footer">
@@ -115,32 +115,16 @@
               <summary class="query-support__toggle">Starters and examples</summary>
               <div class="query-support__body">
                 <div class="query-support__section">
-                  <p class="query-support__section-label">Question shapes</p>
-                  <p class="query-support__section-note">Use one when you know the shape, then swap in real names, stats, seasons, or thresholds.</p>
+                  <p class="query-support__section-label">Question templates</p>
+                  <p class="query-support__section-note">Select a template to fill the question box, then replace each bracketed placeholder before running it.</p>
                   <div id="query-template-strip" class="query-template-strip" role="group" aria-label="Question templates">
-                    <button type="button" class="query-template-button" data-template="How many times has [player] recorded [threshold] or more [stat]?">
-                      <span class="query-template-button__label">Count threshold</span>
-                      <span class="query-template-button__text">How many times has [player] recorded [threshold] or more [stat]?</span>
+                    <button type="button" class="query-template-button" data-template="How many times did [team] beat [opponent] in [season]?">
+                      <span class="query-template-button__label">Head-to-head wins</span>
+                      <span class="query-template-button__text">How many times did [team] beat [opponent] in [season]?</span>
                     </button>
-                    <button type="button" class="query-template-button" data-template="What is [player]'s highest [stat] total against [opponent]?">
-                      <span class="query-template-button__label">Single peak</span>
-                      <span class="query-template-button__text">What is [player]'s highest [stat] total against [opponent]?</span>
-                    </button>
-                    <button type="button" class="query-template-button" data-template="Which players had [threshold]+ [stat] in [season]?">
-                      <span class="query-template-button__label">Player list</span>
-                      <span class="query-template-button__text">Which players had [threshold]+ [stat] in [season]?</span>
-                    </button>
-                    <button type="button" class="query-template-button" data-template="Which teams had the lowest [stat] in [season]?">
-                      <span class="query-template-button__label">Team low mark</span>
-                      <span class="query-template-button__text">Which teams had the lowest [stat] in [season]?</span>
-                    </button>
-                    <button type="button" class="query-template-button" data-template="How many [stat] did [team] score against [opponent] in [season]?">
-                      <span class="query-template-button__label">Team comparison</span>
-                      <span class="query-template-button__text">How many [stat] did [team] score against [opponent] in [season]?</span>
-                    </button>
-                    <button type="button" class="query-template-button" data-template="What is [team]'s [stat] by quarter in [season]?">
-                      <span class="query-template-button__label">Quarter trend</span>
-                      <span class="query-template-button__text">What is [team]'s [stat] by quarter in [season]?</span>
+                    <button type="button" class="query-template-button" data-template="Which players had at least [threshold] gains in [season]?">
+                      <span class="query-template-button__label">Player gains</span>
+                      <span class="query-template-button__text">Which players had at least [threshold] gains in [season]?</span>
                     </button>
                   </div>
                 </div>
@@ -148,13 +132,8 @@
                   <p class="query-support__section-label">Questions that already work</p>
                   <p class="query-support__section-note">Tap one to run it as written against the archive.</p>
                   <div class="example-strip" id="example-strip" aria-label="Example question prompts">
-                    <button type="button" class="example-chip" data-example="How many times has Grace Nweke scored 50 points or more against the Vixens?">Grace Nweke 50+ against Vixens</button>
-                    <button type="button" class="example-chip" data-example="What is Liz Watson's highest goal assist total against the Firebirds?">Liz Watson goal assists</button>
-                    <button type="button" class="example-chip" data-example="Which players had 5+ gains in 2025?">Players with 5+ gains</button>
-                    <button type="button" class="example-chip" data-example="Which teams had the lowest general play turnovers in 2025?">Teams with lowest turnovers</button>
-                    <button type="button" class="example-chip" data-example="Grace Nweke goal assists across 2023, 2024, 2025">Grace Nweke trend</button>
-                    <button type="button" class="example-chip" data-example="Vixens vs Swifts goal assists in 2025">Vixens vs Swifts comparison</button>
-                    <button type="button" class="example-chip" data-example="Highest single-game intercepts all time">All-time intercepts record</button>
+                    <button type="button" class="example-chip" data-example="What was the Melbourne Vixens' highest match score in 2025?">What was the Melbourne Vixens' highest match score in 2025?</button>
+                    <button type="button" class="example-chip" data-example="How many times did the Vixens beat the Swifts in 2024?">How many times did the Vixens beat the Swifts in 2024?</button>
                   </div>
                 </div>
               </div>

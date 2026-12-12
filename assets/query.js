@@ -58,13 +58,8 @@ const DEFAULT_QUERY_STATE = {
   ]
 };
 const FALLBACK_EXAMPLES = [
-  "How many times has Grace Nweke scored 50 points or more against the Vixens?",
-  "What is Liz Watson's highest goal assist total against the Firebirds?",
-  "Which players had 5+ gains in 2025?",
-  "Which teams had the lowest general play turnovers in 2025?",
-  "Grace Nweke goal assists across 2023, 2024, 2025",
-  "Vixens vs Swifts goal assists in 2025",
-  "Highest single-game intercepts all time"
+  "What was the Melbourne Vixens' highest match score in 2025?",
+  "How many times did the Vixens beat the Swifts in 2024?"
 ];
 const TABLE_SCHEMAS = {
   player: {
@@ -104,8 +99,10 @@ const elements = {
   queryStepCompose: document.getElementById("query-step-compose"),
   queryStepRun: document.getElementById("query-step-run"),
   queryTemplateStrip: document.getElementById("query-template-strip"),
+  querySupport: document.getElementById("query-support"),
   queryRunwayHint: document.getElementById("query-runway-hint"),
   questionInput: document.getElementById("question-input"),
+  questionHint: document.getElementById("query-hint"),
   questionCharacterCount: document.getElementById("question-character-count"),
   clearQuestion: document.getElementById("clear-question"),
   exampleStrip: document.getElementById("example-strip"),
@@ -332,8 +329,6 @@ function correctedEntityQuestion(original, target, reply) {
   // shortcut: the API provides no entity spans; require an explicit unique target until it does.
   if (!target || !reply) return null;
   const pattern = new RegExp(target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
-  if (pattern.test(reply)) return null;
-  pattern.lastIndex = 0;
   const match = pattern.exec(original);
   if (!match) return null;
   pattern.lastIndex = match.index + 1;
@@ -341,8 +336,8 @@ function correctedEntityQuestion(original, target, reply) {
   const before = original.slice(0, match.index);
   const after = original.slice(match.index + match[0].length);
   if (/[\p{L}\p{N}_'’\-]$/u.test(before) || /^[\p{L}\p{N}_\-]/u.test(after) || /^['’](?!s\b)/i.test(after)) return null;
-  const revised = before + reply + after;
-  return revised === original ? null : revised;
+  if (match[0].toLowerCase() === reply.toLowerCase()) return null;
+  return before + reply + after;
 }
 
 function unsupportedMessage(reason) {
@@ -357,8 +352,14 @@ function unsupportedMessage(reason) {
   return "That question cannot be answered from this archive.";
 }
 
-function showClarificationForm(reply = "", target = "") {
+function showClarificationForm(reply = "", target = "", candidates = []) {
   if (!elements.errorBannerActions) return;
+  const names = [...new Set(candidates.map((candidate) => typeof candidate === "string" ? candidate : candidate?.name).filter((name) => typeof name === "string" && name.trim()))];
+  if (names.length) {
+    const guidance = document.createElement("p");
+    guidance.textContent = `Possible matches: ${names.join(", ")}. Choose a name and identify the text to replace, or edit the original question.`;
+    elements.errorBannerActions.appendChild(guidance);
+  }
   const form = document.createElement("form");
   form.className = "field";
   const label = document.createElement("label");
@@ -647,16 +648,12 @@ function updateQuestionComposerState(value = "") {
 
   elements.clearQuestion.disabled = trimmed.length === 0 && !pendingClarification;
 
-  exampleButtons.forEach((button) => {
-    const isActive = button.getAttribute("data-example") === value;
-    button.setAttribute("aria-pressed", isActive ? "true" : "false");
-  });
-
-  templateButtons.forEach((button) => {
-    const templateValue = button.getAttribute("data-template") || "";
-    const isActive = templateValue === value;
-    button.setAttribute("aria-pressed", isActive ? "true" : "false");
-  });
+  [...exampleButtons, ...templateButtons].forEach((button) => { button.disabled = questionRunning; });
+  if (elements.questionHint) {
+    elements.questionHint.textContent = hasPlaceholders
+      ? "Replace every bracketed placeholder before running the question."
+      : "Ask about a player or team, a stat and a season, or try an example below.";
+  }
 
   if (elements.submitButton && !questionRunning) {
     elements.submitButton.disabled = trimmed.length === 0 || hasPlaceholders;
@@ -1166,6 +1163,7 @@ function renderAggregateResults(result) {
 }
 
 function renderUnsupported(result) {
+  if (elements.querySupport) elements.querySupport.open = true;
   const outsideArchive = result.action === "unsupported";
   const reason = outsideArchive ? unsupportedMessage(result.reason) : (result.reason || "That wording is not supported yet.");
   setTableSchema("player");
@@ -1202,6 +1200,7 @@ function renderUnsupported(result) {
 }
 
 function renderParserGuidance({ message, confidence = "LOW", examples = FALLBACK_EXAMPLES, builderPrefill = null } = {}) {
+  if (elements.querySupport) elements.querySupport.open = true;
   const guidance = message || "That wording does not give the parser a clear subject, stat, and question shape yet.";
   hideErrorBanner();
   showErrorBanner(guidance);
@@ -1280,7 +1279,7 @@ function renderResult(result) {
     elements.answerMeta.textContent = result.original_question
       ? `Question: ${result.original_question} · Answer the follow-up above, or edit your original question.`
       : "Try the suggested rewrite, or open the builder if you want to build it piece by piece.";
-    if (result.original_question && pendingClarification) showClarificationForm(result.followup || "", result.target || "");
+    if (result.original_question && pendingClarification) showClarificationForm(result.followup || "", result.target || "", result.candidates || []);
     elements.interpretationGrid.replaceChildren();
     clearTable("No rows yet. Try the rewrite, or open the builder to continue.");
     hideQueryCitation();
@@ -1323,6 +1322,10 @@ function renderResult(result) {
     clearTable("Matching performances found, but evidence rows are unavailable.");
   }
   elements.tableMeta.textContent = normalized?.tableMeta || "No matching records.";
+  if ((result.summary?.performance_count ?? result.summary?.match_count) === 0) {
+    if (elements.querySupport) elements.querySupport.open = true;
+    elements.tableMeta.textContent += " Try a different season, team or stat, or choose an example above.";
+  }
   renderQueryCitation({
     question: elements.questionInput.value.trim().slice(0, 120),
     segments: [
@@ -1347,7 +1350,7 @@ const askContinuation = createAskContinuation(postJson);
 
 async function tryParseQuestion(question, clarificationUsed) {
   if (typeof postJson !== "function") {
-    return { success: false, error: "The query service is unavailable right now.", confidence: "LOW" };
+    return { success: false, error: "The query service is unavailable. Try again later or choose an example above.", confidence: "LOW" };
   }
   try {
     const result = await askContinuation.send({
@@ -1364,6 +1367,7 @@ async function tryParseQuestion(question, clarificationUsed) {
         status: "parse_help_needed",
         action: result.action,
         missing: Array.isArray(result.missing) ? result.missing : [],
+        candidates: Array.isArray(result.candidates) ? result.candidates : [],
         error_message: result.clarification || (result.reason === "request_exceeds_supported_scope"
           ? "This request is outside the currently supported query shapes. Try a simpler question."
           : result.reason) || "I need one more detail before I can query the archive.",
@@ -1380,8 +1384,8 @@ async function tryParseQuestion(question, clarificationUsed) {
       return { success: true, confidence: "HIGH", askResult: { ...result, status: "unsupported" } };
     }
     return { success: false, status: "unsupported", error_message: result.reason || "That question is outside the archive." };
-  } catch (error) {
-    return { success: false, error: error.message || "Query request error", confidence: "LOW" };
+  } catch {
+    return { success: false, error: "The query could not be completed. Try again or choose an example above.", confidence: "LOW" };
   }
 }
 
@@ -1406,11 +1410,16 @@ async function runQuestion(question, source = "manual", followup = false, target
     return;
   }
 
-  if (followup && !pendingClarification) {
-    showStatus("This query can no longer continue. Start a new question in the main form.", "error");
+  if (followup && (!pendingClarification || elements.questionInput.value.trim() !== pendingClarification.question)) {
+    showStatus("Edit the original question and submit it, or start a new question.", "error");
     return;
   }
-  let request = { question: trimmed, used: false };
+  const editedClarification = source === "manual" && !followup && pendingClarification;
+  if (editedClarification && trimmed === pendingClarification.question) {
+    showStatus("Answer the follow-up or edit the original question before continuing.", "error");
+    return;
+  }
+  let request = { question: trimmed, used: Boolean(editedClarification) };
   if (followup && pendingClarification) {
     const entityCorrection = isEntityCorrection(pendingClarification.missing);
     const revised = entityCorrection
@@ -1430,13 +1439,14 @@ async function runQuestion(question, source = "manual", followup = false, target
     showStatus("The combined question must be 500 characters or fewer. Shorten it and try again.", "error");
     return;
   }
-  const expectedInput = request.used ? pendingClarification.question : trimmed;
+  const expectedInput = followup ? pendingClarification.question : trimmed;
   if (!request.used) pendingClarification = null;
   hideErrorBanner();
 
   inputGeneration += 1;
   const inputAtRequest = inputGeneration;
   questionRunning = true;
+  updateQuestionComposerState(elements.questionInput.value);
   const submitBtn = elements.submitButton;
   if (submitBtn) {
     submitBtn.disabled = true;
@@ -1457,11 +1467,7 @@ async function runQuestion(question, source = "manual", followup = false, target
   try {
     const parseResult = await tryParseQuestion(request.question, request.used || source === "builder");
     const inputUnchanged = inputAtRequest === inputGeneration && elements.questionInput.value.trim() === expectedInput;
-    if (!inputUnchanged) {
-      setIdleState();
-      showStatus("");
-      return;
-    }
+    if (!inputUnchanged) return;
     if (!parseResult.error) {
       lastBuilderQuestion = parseResult.action === "builder" ? request.question : "";
       pendingClarification = parseResult.action === "clarify" && inputUnchanged
@@ -1556,21 +1562,16 @@ async function runQuestion(question, source = "manual", followup = false, target
         }
         : { kicker: result.status === "parse_help_needed" ? "Need help" : "Not supported yet" }
     );
-  } catch (error) {
+  } catch {
     renderUnsupported({
       status: "unsupported",
-      reason: error.message || "Something went wrong.",
-      examples: [
-        "How many times has Fowler scored 50 points or more against the Vixens?",
-        "What is Liz Watson's highest goal assist total against the Firebirds?",
-        "Which teams had the lowest general play turnovers in 2025?"
-      ]
+      reason: "The query could not be completed. Try again or choose an example above."
     });
     trackEvent("ask_stats_completed", {
       source,
       outcome: "error"
     });
-    showStatus(error.message || "Something went wrong. Try again.", "error", { kicker: "Question interrupted" });
+    showStatus("The query could not be completed. Try again or choose an example above.", "error", { kicker: "Question interrupted" });
   } finally {
     questionRunning = false;
     if (submitBtn) {
@@ -2406,13 +2407,13 @@ function renderBuilderHandoff(prefill) {
     }
     if (result.action === "clarify") {
       pendingClarification = { question, missing: result.missing || [] };
-      renderResult({ status: "parse_help_needed", action: "clarify", error_message: result.clarification, original_question: question });
+      renderResult({ status: "parse_help_needed", action: "clarify", error_message: result.clarification, original_question: question, candidates: Array.isArray(result.candidates) ? result.candidates : [] });
       if (!askContinuation.ready()) showStatus("This query can no longer continue. Start a new question in the main form.", "error");
       return;
     }
     renderResult(result);
     showStatus("Answer ready.", "success", { kicker: "Ready" });
-  }, () => activeBuilderHandoff === form && builderElements.modal.open && form.parentElement === container && container.parentElement === (builderElements.form?.parentElement || builderElements.modal) && elements.questionInput.value.trim() === prefill.question.trim(), { sendDraft: (body, continuing) => askContinuation.send(body, continuing), canContinue: () => askContinuation.ready(), formatStatLabel, getInputGeneration: () => inputGeneration });
+  }, () => !questionRunning && activeBuilderHandoff === form && builderElements.modal.open && form.parentElement === container && container.parentElement === (builderElements.form?.parentElement || builderElements.modal) && elements.questionInput.value.trim() === prefill.question.trim(), { sendDraft: (body, continuing) => askContinuation.send(body, continuing), canContinue: () => askContinuation.ready(), formatStatLabel, getInputGeneration: () => inputGeneration });
   const status = document.createElement("p");
   status.setAttribute("role", "status");
   const button = document.createElement("button");
@@ -2429,6 +2430,10 @@ function renderBuilderHandoff(prefill) {
     }
     if (revised.length > 500) {
       status.textContent = "The combined question must be 500 characters or fewer.";
+      return;
+    }
+    if (!askContinuation.ready()) {
+      status.textContent = "This query is busy or can no longer continue. Wait or start a new question in the main form.";
       return;
     }
     closeBuilderModal();
@@ -2710,6 +2715,7 @@ async function loadBuilderMetadata(meta) {
 async function init() {
   const params = new URLSearchParams(window.location.search);
   const initialQuestion = params.get("q");
+  const initialGeneration = inputGeneration;
   if (params.has("q")) updateUrl();
 
   setIdleState();
@@ -2732,7 +2738,7 @@ async function init() {
     }
   }
 
-  if (initialQuestion) {
+  if (initialQuestion && inputGeneration === initialGeneration) {
     applyQuestionText(initialQuestion, { focus: false });
     await runQuestion(initialQuestion, "url");
     return;
@@ -2743,16 +2749,23 @@ async function init() {
 
 elements.queryForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (!questionRunning && !elements.questionInput.value.trim()) inputGeneration += 1;
   await runQuestion(elements.questionInput.value, "manual");
 });
 
 elements.questionInput.addEventListener("input", () => {
   inputGeneration += 1;
-  askContinuation.reset();
-  if (pendingClarification && elements.questionInput.value.trim() !== pendingClarification.question) {
-    pendingClarification = null;
-    hideErrorBanner();
+  if (!pendingClarification || questionRunning) askContinuation.reset();
+  if (questionRunning) {
+    setIdleState();
     showStatus("");
+  }
+  if (pendingClarification) {
+    showStatus(!askContinuation.ready()
+      ? "This query can no longer continue. Clear it to start a new question."
+      : elements.questionInput.value.trim() === pendingClarification.question
+        ? "Answer the follow-up, or edit the original question."
+        : "Submit the edited question to continue, or clear it to start a new question.");
   }
   updateQuestionComposerState(elements.questionInput.value);
 });
@@ -2773,9 +2786,12 @@ elements.clearQuestion.addEventListener("click", () => {
 
 if (elements.openBuilderTrigger) {
   elements.openBuilderTrigger.addEventListener("click", () => {
+    const clearDisplay = questionRunning || pendingClarification || lastBuilderQuestion;
     inputGeneration += 1;
     askContinuation.reset();
     pendingClarification = null;
+    if (clearDisplay) setIdleState();
+    showStatus("");
     openBuilderModal({});
   });
 }
@@ -2788,7 +2804,10 @@ if (elements.queryTemplateStrip) {
     }
 
     const template = button.getAttribute("data-template") || "";
+    askContinuation.reset();
     pendingClarification = null;
+    hideErrorBanner();
+    showStatus("");
     applyQuestionText(template);
     trackEvent("ask_stats_template_selected", {
       template: button.querySelector(".query-template-button__label")?.textContent || "template"
@@ -2803,7 +2822,9 @@ elements.exampleStrip.addEventListener("click", async (event) => {
   }
 
   const example = button.getAttribute("data-example") || "";
+  askContinuation.reset();
   pendingClarification = null;
+  lastBuilderQuestion = "";
   applyQuestionText(example, { focus: false });
   await runQuestion(example, "example");
 });

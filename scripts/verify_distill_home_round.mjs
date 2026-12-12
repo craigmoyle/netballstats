@@ -19,14 +19,19 @@ const playerHtml = readFileSync(path.join(repoRoot, "player", "index.html"), "ut
 const intlPlayerHtml = readFileSync(path.join(repoRoot, "international", "player", "index.html"), "utf8");
 const playerJs = readFileSync(path.join(repoRoot, "assets", "player.js"), "utf8");
 const intlPlayerJs = readFileSync(path.join(repoRoot, "assets", "international-player.js"), "utf8");
+const playerSharedJs = readFileSync(path.join(repoRoot, "assets", "player-shared.js"), "utf8");
 
 const archiveAdvancedStart = homeHtml.indexOf('id="archive-advanced"');
 assert.notStrictEqual(archiveAdvancedStart, -1, "Expected homepage advanced archive details.");
 
-for (const id of ['id="archive-mode"', 'id="stat-mode"', 'id="ranking-mode"']) {
+for (const id of ['id="archive-mode"', 'id="ranking-mode"']) {
   const index = homeHtml.indexOf(id);
   assert.ok(index > archiveAdvancedStart, `Expected ${id} to live inside the advanced archive details block.`);
 }
+assert.ok(
+  homeHtml.indexOf('id="stat-mode"') !== -1 && homeHtml.indexOf('id="stat-mode"') < archiveAdvancedStart,
+  "Expected stat mode alongside the main filters."
+);
 
 assert.ok(
   !homeHtml.includes('id="editorial-lead-note"'),
@@ -57,9 +62,9 @@ assert.ok(
   editorialIndex !== -1
   && resultsGridIndex !== -1
   && filterDeskIndex !== -1
-  && editorialIndex < resultsGridIndex
-  && resultsGridIndex < filterDeskIndex,
-  "Expected editorial lead and leaderboards before the collapsed filter desk."
+  && editorialIndex < filterDeskIndex
+  && filterDeskIndex < resultsGridIndex,
+  "Expected the filter desk between the editorial lead and leaderboards."
 );
 
 assert.ok(
@@ -73,8 +78,8 @@ assert.ok(
 );
 
 assert.ok(
-  appJs.includes("function buildArchiveCitationText") && appJs.includes("function syncArchiveFilterDeskOpen"),
-  "Expected homepage JS to render citations and manage filter desk disclosure."
+  appJs.includes("function buildArchiveCitationText") && appJs.includes("bindArchiveFilterRailOpen") && !appJs.includes("function syncArchiveFilterDeskOpen"),
+  "Expected homepage citations and a user-controlled filter desk."
 );
 
 assert.ok(
@@ -118,8 +123,8 @@ assert.ok(
 );
 
 assert.ok(
-  configJs.includes('goals: "Points"'),
-  "Expected goals stat label override to read Points for scoring totals."
+  configJs.includes('goals: "Goals"') && configJs.includes('points: "Points"'),
+  "Expected goals and scoring points to retain distinct labels."
 );
 
 assert.ok(
@@ -251,13 +256,19 @@ const intlFilterDeskIndex = intlHomeHtml.indexOf('id="int-archive-filter-desk"')
 assert.ok(
   intlResultsIndex !== -1
   && intlFilterDeskIndex !== -1
-  && intlResultsIndex < intlFilterDeskIndex,
-  "Expected international leaderboards before the collapsed filter desk."
+  && intlFilterDeskIndex < intlResultsIndex,
+  "Expected the international filter desk before the leaderboards."
 );
 
 assert.ok(
   intlHomeHtml.includes('<details id="int-archive-filter-desk"'),
   "Expected international filter desk to live inside progressive disclosure."
+);
+assert.ok(
+  intlHomeHtml.indexOf('id="int-stat-mode"') !== -1
+  && intlHomeHtml.indexOf('id="int-archive-advanced"') !== -1
+  && intlHomeHtml.indexOf('id="int-stat-mode"') < intlHomeHtml.indexOf('id="int-archive-advanced"'),
+  "Expected international stat mode alongside the main filters."
 );
 
 assert.ok(
@@ -271,7 +282,7 @@ assert.ok(
 );
 
 assert.ok(
-  intlJs.includes("scheduleFilterApply") && intlJs.includes("syncArchiveFilterDeskOpen") && intlJs.includes("archiveResultsReady"),
+  intlJs.includes("scheduleFilterApply") && intlJs.includes("bindArchiveFilterRailOpen") && !intlJs.includes("function syncArchiveFilterDeskOpen") && intlJs.includes("archiveResultsReady"),
   "Expected international home JS to debounce filter updates and gate citations."
 );
 
@@ -281,8 +292,9 @@ assert.ok(
 );
 
 assert.ok(
-  playerJs.includes("function buildPlayerCitationText") && intlPlayerJs.includes("function buildPlayerCitationText"),
-  "Expected player dossier scripts to render shared citations."
+  playerJs.includes("PlayerShared.mountPlayerDossier") && intlPlayerJs.includes("PlayerShared.mountPlayerDossier")
+    && playerSharedJs.includes("function buildCitationText") && playerSharedJs.includes("buildSurfaceCitationText"),
+  "Expected both player dossiers to render citations through the shared helper."
 );
 
 assert.ok(

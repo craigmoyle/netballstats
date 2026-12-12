@@ -47,9 +47,11 @@ try {
   const internationalHtml = await readFile(path.join(tempRoot, 'dist/international/compare/index.html'), 'utf8');
   const playerHtml = await readFile(path.join(tempRoot, 'dist/player/index.html'), 'utf8');
   const changelogHtml = await readFile(path.join(tempRoot, 'dist/changelog/index.html'), 'utf8');
-  const latestRelease = changelogHtml.indexOf('10 Dec 2026');
-  const previousRelease = changelogHtml.indexOf('9 Dec 2026');
-  assert.ok(latestRelease >= 0 && previousRelease > latestRelease, 'Latest release notes should appear first');
+  const latestRelease = changelogHtml.indexOf('12 Dec 2026');
+  const previousRelease = changelogHtml.indexOf('10 Dec 2026');
+  const earlierRelease = changelogHtml.indexOf('9 Dec 2026');
+  assert.ok(latestRelease >= 0 && previousRelease > latestRelease && earlierRelease > previousRelease, 'Latest release notes should appear first');
+  assert.match(changelogHtml, /Find your way through the archive/);
   assert.match(changelogHtml, /Goal Shooting %/);
   assert.match(changelogHtml, /Centre-pass, gain-to-goal and turnover-to-goal rates remain unavailable/);
   assert.match(queryHtml, /styles-query\.[a-f0-9]{10}\.css/);

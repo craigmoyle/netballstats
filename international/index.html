@@ -48,6 +48,12 @@
           <h1 class="archive-hero__title">International netball archive</h1>
           <p class="intro-copy">Historical statistics for international netball — Australia, New Zealand, England and more, across World Cups, Constellation Cup, and other major competitions.</p>
           <p class="hero-disclaimer">Data sourced from <a href="https://mc.championdata.com/" class="hero-disclaimer__link" target="_blank" rel="noopener noreferrer">Champion Data</a> catalogues covering Australia, New Zealand, England, and the Netball World Cups (2015, 2019, 2023). Only matches available from those sources are included in this archive.</p>
+          <nav class="hero-actions" aria-label="Explore the international archive">
+            <a class="button button--primary" href="/international/players/">Find a player</a>
+            <a class="button button--ghost" href="#leaderboards">See leaders</a>
+            <a class="button button--ghost" href="/international/compare/">Compare</a>
+            <a class="button button--ghost" href="/international/query/">Ask a question</a>
+          </nav>
         </div>
       </section>
 
@@ -102,10 +108,97 @@
         <button type="button" id="int-archive-filter-rail-open" class="button button--ghost button--small">Open filters</button>
       </div>
 
-      <section class="results-grid results-grid--home" aria-label="Stat leaderboards">
+      <details id="int-archive-filter-desk" class="home-secondary home-secondary--panel home-secondary--filter-desk reveal" open>
+        <summary class="home-secondary__summary">
+          <span>Filter the leaders</span>
+          <small id="int-active-filter-summary" class="home-secondary__hint">Seasons and stats update when the archive loads.</small>
+        </summary>
+        <div class="home-secondary__body">
+          <section class="panel query-panel query-panel--home archive-control-desk">
+            <form id="int-filters-form" class="filters filters--dashboard" novalidate>
+              <div class="field field--wide field--season-block field--season-hub">
+                <div class="field__label-row">
+                  <span class="field-label">Seasons</span>
+                  <div class="season-actions" role="group" aria-label="Season quick actions">
+                    <button type="button" class="button button--ghost button--small" data-int-season-action="latest">Latest</button>
+                    <button type="button" class="button button--ghost button--small" data-int-season-action="all">Full archive</button>
+                    <button type="button" class="button button--ghost button--small" data-int-season-action="clear">Clear</button>
+                  </div>
+                </div>
+                <div id="int-season-choices" class="season-choices" role="group" aria-label="Season choices"></div>
+                <small class="muted">Full archive clears seasons and competition selections.</small>
+                <p id="int-season-scope-note" class="muted season-scope-note" hidden>No seasons checked means every season.</p>
+              </div>
+
+              <div class="field field--stat-picker">
+                <label for="int-team-stat-search">Search team stats</label>
+                <input id="int-team-stat-search" type="search" aria-describedby="int-team-stat-search-hint">
+                <small id="int-team-stat-search-hint" class="muted">Filter the team stat list.</small>
+                <label for="int-team-stat">Team stat</label>
+                <select id="int-team-stat" name="int-team-stat" aria-describedby="int-team-stat-availability"></select>
+                <small id="int-team-stat-availability" class="muted" role="status" aria-live="polite" aria-atomic="true"></small>
+              </div>
+              <div class="field field--stat-picker">
+                <label for="int-player-stat-search">Search player stats</label>
+                <input id="int-player-stat-search" type="search" aria-describedby="int-player-stat-search-hint">
+                <small id="int-player-stat-search-hint" class="muted">Filter the player stat list.</small>
+                <label for="int-player-stat">Player stat</label>
+                <select id="int-player-stat" name="int-player-stat" aria-describedby="int-player-stat-availability"></select>
+                <small id="int-player-stat-availability" class="muted" role="status" aria-live="polite" aria-atomic="true"></small>
+              </div>
+              <div class="field field--secondary field--compact">
+                <label for="int-stat-mode">Stat mode</label>
+                <select id="int-stat-mode" name="int-stat-mode">
+                  <option value="total" selected>Total</option>
+                  <option value="average">Average per match</option>
+                </select>
+              </div>
+
+              <details id="int-archive-advanced" class="archive-advanced field--wide">
+                <summary class="archive-advanced__summary">
+                  <span>Need a tighter slice?</span>
+                  <small>Choose competitions or change the leaderboard order.</small>
+                </summary>
+                <div class="archive-advanced__grid">
+                  <div id="int-competition-filter-field" class="field field--wide field--season-block" hidden>
+                    <div class="field__label-row">
+                      <span class="field-label">Competitions</span>
+                    </div>
+                    <div id="int-competition-choices" class="season-choices" role="group" aria-label="Competition choices" aria-describedby="int-competition-hint"></div>
+                    <small id="int-competition-hint" class="muted">None checked includes all competitions, including unnamed matches.</small>
+                  </div>
+                  <div class="field field--secondary field--compact field--toggle">
+                    <span class="field-label">Leaderboard order</span>
+                    <input id="int-ranking-mode" name="int-ranking-mode" type="hidden" value="highest">
+                    <div class="view-toggle" role="group" aria-label="Leaderboard order">
+                      <button type="button" class="button button--small is-active" data-int-ranking-mode="highest" aria-pressed="true">Highest</button>
+                      <button type="button" class="button button--small button--ghost" data-int-ranking-mode="lowest" aria-pressed="false">Lowest</button>
+                    </div>
+                    <div class="field-hint-wrap">
+                      <small class="field-hint">Use Lowest for error stats such as general play turnovers.</small>
+                    </div>
+                  </div>
+                </div>
+              </details>
+              <div class="filter-actions filter-actions--primary field--wide">
+                <p class="filter-actions__hint">Leaderboards update as you change filters. <button type="submit" class="button button--link">Apply immediately</button></p>
+                <div class="filter-actions__buttons">
+                  <button type="button" id="int-reset-filters" class="button button--ghost">Reset</button>
+                </div>
+              </div>
+            </form>
+          </section>
+        </div>
+      </details>
+
+      <div id="int-archive-filter-chips" class="archive-filter-chips" role="group" aria-label="Active filters">
+        <span class="muted">Active filters appear when the archive loads.</span>
+      </div>
+
+      <section id="leaderboards" class="results-grid results-grid--home" aria-label="Stat leaderboards">
         <section class="archive-results-intro reveal" aria-label="Archive reading order">
           <p class="results-panel__eyebrow">Reading order</p>
-          <p class="archive-results-intro__copy">Start with player leaders and open a dossier from any row. Scan national teams next. Open Filter the leaders when you need a tighter slice. Recent results stay folded below.</p>
+          <p class="archive-results-intro__copy">Start with player leaders and open a dossier from any row. Scan national teams next. Use the filters above for a tighter slice. Recent results stay folded below.</p>
           <p class="muted">Player and team stats use verified match records; team points use final match scores. Archive coverage may be incomplete.</p>
           <div id="int-archive-citation" class="archive-citation reveal" aria-label="Leaderboard citation" hidden>
             <p id="int-archive-citation-text" class="archive-citation__text muted"></p>
@@ -261,84 +354,10 @@
         </details>
       </section>
 
-      <details id="int-archive-filter-desk" class="home-secondary home-secondary--panel home-secondary--filter-desk reveal">
-        <summary class="home-secondary__summary">
-          <span>Filter the leaders</span>
-          <small id="int-active-filter-summary" class="home-secondary__hint">Seasons and stats update when the archive loads.</small>
-        </summary>
-        <div class="home-secondary__body">
-          <section class="panel query-panel query-panel--home archive-control-desk">
-            <form id="int-filters-form" class="filters filters--dashboard" novalidate>
-              <div class="field field--wide field--season-block field--season-hub">
-                <div class="field__label-row">
-                  <span class="field-label">Seasons</span>
-                  <div class="season-actions" role="group" aria-label="Season quick actions">
-                    <button type="button" class="button button--ghost button--small" data-int-season-action="latest">Latest</button>
-                    <button type="button" class="button button--ghost button--small" data-int-season-action="all">All</button>
-                    <button type="button" class="button button--ghost button--small" data-int-season-action="clear">Clear</button>
-                  </div>
-                </div>
-                <div id="int-season-choices" class="season-choices" role="group" aria-label="Season choices"></div>
-                <p id="int-season-scope-note" class="muted season-scope-note" hidden>No seasons checked means the full archive across every season.</p>
-              </div>
-
-              <div id="int-competition-filter-field" class="field field--wide field--season-block" hidden>
-                <div class="field__label-row">
-                  <span class="field-label">Competitions</span>
-                </div>
-                <div id="int-competition-choices" class="season-choices" role="group" aria-label="Competition choices"></div>
-              </div>
-
-              <div class="field field--stat-picker">
-                <label for="int-team-stat">Team stat</label>
-                <select id="int-team-stat" name="int-team-stat"></select>
-              </div>
-              <div class="field field--stat-picker">
-                <label for="int-player-stat">Player stat</label>
-                <select id="int-player-stat" name="int-player-stat"></select>
-              </div>
-
-              <details id="int-archive-advanced" class="archive-advanced field--wide">
-                <summary class="archive-advanced__summary">
-                  <span>Need a tighter slice?</span>
-                  <small>Change how the leaderboards read.</small>
-                </summary>
-                <div class="archive-advanced__grid">
-                  <div class="field field--secondary field--compact">
-                    <label for="int-stat-mode">Stat mode</label>
-                    <select id="int-stat-mode" name="int-stat-mode">
-                      <option value="total" selected>Total</option>
-                      <option value="average">Average per match</option>
-                    </select>
-                  </div>
-                  <div class="field field--secondary field--compact field--toggle">
-                    <span class="field-label">Leaderboard order</span>
-                    <input id="int-ranking-mode" name="int-ranking-mode" type="hidden" value="highest">
-                    <div class="view-toggle" role="group" aria-label="Leaderboard order">
-                      <button type="button" class="button button--small is-active" data-int-ranking-mode="highest" aria-pressed="true">Highest</button>
-                      <button type="button" class="button button--small button--ghost" data-int-ranking-mode="lowest" aria-pressed="false">Lowest</button>
-                    </div>
-                    <div class="field-hint-wrap">
-                      <small class="field-hint">Use Lowest for error stats such as general play turnovers.</small>
-                    </div>
-                  </div>
-                </div>
-              </details>
-              <div class="filter-actions filter-actions--primary field--wide">
-                <p class="filter-actions__hint">Leaderboards update as you change filters. <button type="submit" class="button button--link">Apply immediately</button></p>
-                <div class="filter-actions__buttons">
-                  <button type="button" id="int-reset-filters" class="button button--ghost">Reset</button>
-                </div>
-              </div>
-            </form>
-          </section>
-        </div>
-      </details>
-
       <details class="home-secondary panel reveal">
         <summary class="home-secondary__summary">
           <span>Recent results</span>
-          <small class="home-secondary__hint">Latest scorelines for the selected slice</small>
+          <small class="home-secondary__hint">Latest scorelines for selected seasons, across all competitions</small>
         </summary>
         <div class="home-secondary__body">
           <div class="panel results-panel results-panel--wide results-panel--spotlight">
