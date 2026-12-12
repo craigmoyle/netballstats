@@ -61,6 +61,7 @@ class ElementStub extends MockElement {
   closest() { return new ElementStub("closest"); }
   removeAttribute(name) { this.attributes.delete(name); }
   setAttribute(name, value) { this.attributes.set(name, value); }
+  getAttribute(name) { return this.attributes.get(name) ?? null; }
   focus() { this.focused = true; }
   remove() {
     if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((child) => child !== this);
@@ -205,6 +206,43 @@ for (const [question, metadataFails] of [["[subject] gain", false], ["x".repeat(
   assert.equal(location.search, "?keep=yes", "Validation early exits must not leave the question in the URL.");
 }
 
+// Slow legacy metadata must not overwrite edits, clear, submissions, examples or a new builder action.
+for (const action of ["edit", "clear", "submit", "blankSubmit", "example", "builder"]) {
+  const pageElements = Object.fromEntries(ids.map((id) => [id, new ElementStub(id)]));
+  pageElements["query-form"].querySelector = () => new ElementStub("submit-button");
+  let resolveMeta;
+  const meta = new Promise((resolve) => { resolveMeta = resolve; });
+  const sent = [];
+  const location = new URL("https://example.com/query/?q=Old+question");
+  const page = {
+    ...context,
+    document: { ...documentStub, getElementById: (id) => pageElements[id] || (pageElements[id] = new ElementStub(id)) },
+    window: {
+      ...context.window, location,
+      history: { replaceState(_state, _title, url) { location.href = String(url); } },
+      NetballStatsUI: { ...context.window.NetballStatsUI, getMeta: () => meta, postJson: async (_path, body) => { sent.push(body); return { action: "answer", status: "supported", summary: {}, rows: [] }; } }
+    }
+  };
+  vm.createContext(page);
+  vm.runInContext(source, page);
+  if (action === "builder") pageElements["open-builder-trigger"].listeners.click();
+  else if (action === "blankSubmit") await pageElements["query-form"].listeners.submit({ preventDefault() {} });
+  else if (action === "example") {
+    const button = new ElementStub();
+    button.setAttribute("data-example", "Example question");
+    await pageElements["example-strip"].listeners.click({ target: { closest: () => button } });
+  } else {
+    pageElements["question-input"].value = "New question";
+    pageElements["question-input"].listeners.input();
+    if (action === "clear") pageElements["clear-question"].listeners.click();
+    if (action === "submit") await pageElements["query-form"].listeners.submit({ preventDefault() {} });
+  }
+  resolveMeta({});
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(pageElements["question-input"].value, ["clear", "builder", "blankSubmit"].includes(action) ? "" : action === "example" ? "Example question" : "New question", action);
+  assert.deepEqual(sent.map((body) => body.question), action === "submit" ? ["New question"] : action === "example" ? ["Example question"] : [], action);
+}
+
 vm.runInContext(`${source}\n;window.__queryTestHooks = { renderResult, runQuestion, elements };`, context);
 
 const { renderResult, elements: renderedElements } = context.window.__queryTestHooks;
@@ -300,7 +338,7 @@ domestic.elements.questionInput.value = "Swifts gain";
 domestic.elements.questionInput.listeners.input();
 await domestic.runQuestion(domestic.elements.questionInput.value);
 assert.equal(requests[3].question, "Swifts gain");
-assert.equal(requests[3].clarification_used, false);
+assert.equal(requests[3].clarification_used, true);
 replies.push({ action: "clarify", clarification: "Which stat?" }, { action: "answer", status: "supported", summary: {}, rows: [] });
 domestic.elements.questionInput.value = "How many times did Liz Watson reach 10?";
 await domestic.runQuestion(domestic.elements.questionInput.value);
@@ -534,7 +572,7 @@ intl.elements.input.value = "Diamonds gain";
 intl.elements.input.listeners.input();
 await intl.submitQuery("Diamonds gain");
 assert.equal(intlRequests[3].question, "Diamonds gain");
-assert.equal(intlRequests[3].clarification_used, false);
+assert.equal(intlRequests[3].clarification_used, true);
 intlReplies.push({ action: "clarify", clarification: "Which stat?" }, { action: "answer", status: "supported", summary: {}, rows: [] });
 intl.elements.input.value = "How many times did Liz Watson reach 10?";
 await intl.submitQuery(intl.elements.input.value);
@@ -543,7 +581,7 @@ intl.elements.input.listeners.input();
 intl.elements.input.value = "gain";
 await intl.submitQuery("gain");
 assert.equal(intlRequests[5].question, "gain");
-assert.equal(intlRequests[5].clarification_used, false);
+assert.equal(intlRequests[5].clarification_used, true);
 let resolveIntl;
 intlReplies.push(new Promise((resolve) => { resolveIntl = resolve; }));
 intl.elements.input.value = "A question";
@@ -673,7 +711,7 @@ assert.ok(!JSON.stringify(events).includes("Australian Diamonds"));
 // An unavailable season is replaced, not added alongside the invalid year.
 for (const [ui, queue, sent, content, status, run, clear] of [
   [domestic, replies, requests, domestic.elements.answerHeadline, elements["query-status"], (q) => domestic.runQuestion(q), () => domestic.elements.clearQuestion.listeners.click()],
-  [intl, intlReplies, intlRequests, intlElements["results-content"], intlElements["query-status"], (q) => intl.submitQuery(q), () => { intl.elements.input.value = ""; intl.elements.input.listeners.input(); }]
+  [intl, intlReplies, intlRequests, intlElements["results-content"], intlElements["query-status"], (q) => intl.submitQuery(q), () => intlElements["comparison-start"].listeners.click()]
 ]) {
   const input = ui === domestic ? ui.elements.questionInput : ui.elements.input;
   const form = () => ui === domestic ? ui.elements.errorBannerActions.children.at(-1) : content.children.at(-1);
@@ -780,7 +818,7 @@ for (const [ui, queue, sent, content, status, run, clear] of [
   await form().listeners.submit({ preventDefault() {} });
   assert.equal(sent.at(-1).question, "Liz Watson in 2023 goal assists");
 
-  // Editing the original also clears the season-specific follow-up state.
+  // Editing the original continues the same question and its accumulated budget.
   queue.push({ action: "clarify", missing: ["season_not_in_archive"], clarification: "Which available season?" },
     { action: "answer", status: "supported", summary: {}, rows: [] });
   input.value = initial;
@@ -789,7 +827,8 @@ for (const [ui, queue, sent, content, status, run, clear] of [
   input.listeners.input();
   await run(input.value);
   assert.equal(sent.at(-1).question, "Liz Watson gain in 2023");
-  assert.equal(sent.at(-1).clarification_used, false);
+  assert.equal(sent.at(-1).clarification_used, true);
+  assert.equal(sent.at(-1).continuation, `${ui === domestic ? "domestic" : "international"}-secret-${sent.length - 1}`);
 
   for (const [reason, expected] of [
     ["prediction_not_in_archive", /predict/i],
@@ -806,6 +845,64 @@ for (const [ui, queue, sent, content, status, run, clear] of [
     assert.match(visible, expected);
     assert.doesNotMatch(visible, /prediction_not_in_archive|not_evidence_backed_by_archive|some_unknown_reason|builder/i);
   }
+}
+
+// Revised questions consume the clarification once; a subsequent handoff uses the rotated budget token.
+for (const [ui, queue, sent, domain] of [[domestic, replies, requests, "domestic"], [intl, intlReplies, intlRequests, "international"]]) {
+  const input = ui === domestic ? ui.elements.questionInput : ui.elements.input;
+  const run = (question) => ui === domestic ? ui.runQuestion(question) : ui.submitQuery(question);
+  const original = "Watson gain in 2023";
+  const revised = "Liz Watson gain in 2023";
+  input.value = original;
+  input.listeners.input();
+  queue.push({ action: "clarify", missing: ["entity"], continuation: `${domain}-initial-budget`, query_budget: { used: 1, maximum: 3 } },
+    { action: "builder", missing: ["scope"], builder_prefill: { domain }, continuation: `${domain}-next-budget`, query_budget: { used: 2, maximum: 3 } },
+    { action: "answer", status: "supported", summary: {}, rows: [], query_budget: { used: 3, maximum: 3 } });
+  await run(original);
+  input.value = "";
+  input.listeners.input();
+  input.value = original;
+  input.listeners.input();
+  const before = sent.length;
+  await run(original);
+  assert.equal(sent.length, before, "Reverting the edit must not consume the clarification unchanged.");
+  input.value = revised;
+  input.listeners.input();
+  await run(revised);
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1))), { path: "/ask", domain, question: revised, clarification_used: true, continuation: `${domain}-initial-budget` });
+  if (ui === domestic) ui.openBuilderModalUI(dispatched.at(-1).detail.prefill);
+  const form = (ui === domestic ? elements["query-builder-modal"].children.at(-1) : intlElements["query-builder-content"]).children.at(-1);
+  form.children.find((child) => child.id === `${domain}-builder-missing-0`).value = "against England";
+  await form.listeners.submit({ preventDefault() {} });
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1))), { path: "/ask", domain, question: `${revised} against England`, clarification_used: true, continuation: `${domain}-next-budget` });
+}
+
+// Editing during an in-flight clarification invalidates the response and cannot replay its bearer.
+for (const [ui, queue, sent, domain] of [[domestic, replies, requests, "domestic"], [intl, intlReplies, intlRequests, "international"]]) {
+  const input = ui === domestic ? ui.elements.questionInput : ui.elements.input;
+  const run = (question) => ui === domestic ? ui.runQuestion(question) : ui.submitQuery(question);
+  input.value = "Watson gain";
+  input.listeners.input();
+  let finish;
+  queue.push({ action: "clarify", missing: ["entity"], continuation: `${domain}-spent` }, new Promise((resolve) => { finish = resolve; }));
+  await run(input.value);
+  input.value = "Liz Watson gain";
+  input.listeners.input();
+  const pending = run(input.value);
+  input.value = "Liz Watson gain in 2023";
+  input.listeners.input();
+  input.value = "Liz Watson gain";
+  input.listeners.input();
+  finish({ action: "answer", status: "supported", answer: "STALE CLARIFICATION ANSWER", continuation: `${domain}-late`, summary: {}, rows: [] });
+  await pending;
+  assert.match((ui === domestic ? elements["query-status"] : intlElements["query-status"]).textContent, /start a new question/i, "A late response must not erase the restart guidance.");
+  const before = sent.length;
+  await run(input.value);
+  assert.equal(sent.length, before, "An invalidated continuation must not be sent again or restarted silently.");
+  assert.doesNotMatch(ui === domestic ? ui.elements.answerHeadline.textContent : textTree(intlElements["results-content"]), /STALE CLARIFICATION ANSWER/);
+  assert.match((ui === domestic ? elements["query-status"] : intlElements["query-status"]).textContent, /start a new question/i);
+  if (ui === domestic) ui.elements.clearQuestion.listeners.click();
+  else intlElements["comparison-start"].listeners.click();
 }
 
 // Entity corrections identify the exact text to replace rather than appending another name.
@@ -828,14 +925,27 @@ for (const [ui, queue, sent, content, status, run] of [
   assert.equal(sent.length, before, "An unspecified entity span must not be appended.");
   assert.match(status.textContent, /edit.*original/i);
   target.value = "Jane Doe";
-  form().children[1].value = "Liz Watson Jane Doe";
+  form().children[1].value = "Jane Doe";
   await form().listeners.submit({ preventDefault() {} });
-  assert.equal(sent.length, before, "A correction must not retain the old name in its replacement.");
+  assert.equal(sent.length, before, "An identical replacement must not be sent.");
   form().children[1].value = "Liz Watson";
   await form().listeners.submit({ preventDefault() {} });
   assert.equal(sent.at(-1).question, original.replace("Jane Doe", "Liz Watson"));
   assert.equal(sent.at(-1).clarification_used, true);
   assert.equal(input.value, sent.at(-1).question);
+
+  // A full candidate may contain the original alias.
+  const alias = "What was Watson's highest gains in 2023?";
+  queue.push({ action: "clarify", missing: ["entity"], clarification: "Which player?" },
+    { action: "answer", status: "supported", summary: {}, rows: [] });
+  input.value = alias;
+  await run(alias);
+  form().children[1].value = "Liz Watson";
+  form().children.find((child) => child.id.endsWith("clarification-target")).value = "Watson";
+  await form().listeners.submit({ preventDefault() {} });
+  assert.equal(sent.at(-1).question, alias.replace("Watson", "Liz Watson"));
+  assert.equal(sent.at(-1).clarification_used, true);
+  assert.equal(sent.at(-1).continuation, `${ui === domestic ? "domestic" : "international"}-secret-${sent.length - 1}`);
 
   // Possessive punctuation is retained in an explicit correction.
   const possessive = "What was Jane Doe's highest gains against England in 2023?";
@@ -914,7 +1024,75 @@ for (const [ui, queue, sent, content, status, run] of [
   input.listeners.input();
   queue.push({ action: "answer", status: "supported", summary: {}, rows: [] });
   await run(input.value);
-  assert.equal(sent.at(-1).clarification_used, false);
+  assert.equal(sent.at(-1).clarification_used, true);
+  assert.equal(sent.at(-1).continuation, `${ui === domestic ? "domestic" : "international"}-secret-${sent.length - 1}`);
+}
+
+// A revised question and a structured handoff cannot spend the same token concurrently.
+for (const [ui, queue, sent, domain] of [[domestic, replies, requests, "domestic"], [intl, intlReplies, intlRequests, "international"]]) {
+  const input = ui === domestic ? ui.elements.questionInput : ui.elements.input;
+  const run = (question) => ui === domestic ? ui.runQuestion(question) : ui.submitQuery(question);
+  for (const kind of ["run", "new"]) {
+    const question = "What is Liz Watson's highest gains in a single match in 2023?";
+    const plan = { domain, shape: "match_record", entity: { type: "player", id: 1, name: "Liz Watson" }, measure: "gain", ranking: "highest", seasons: [2023] };
+    const prefill = { domain, question, shape: "highest", subject_type: "player", subject: "Liz Watson", subjects: ["Liz Watson"], stat: "gain", seasons: [2023], ranking: "highest", interpreted: plan };
+    input.value = question;
+    input.listeners.input();
+    queue.push({ action: "builder", builder_prefill: prefill, query_budget: { used: 1, maximum: 3 } });
+    await run(question);
+    if (ui === domestic) ui.openBuilderModalUI(dispatched.at(-1).detail.prefill);
+    const form = (ui === domestic ? elements["query-builder-modal"].children.at(-1) : intlElements["query-builder-content"]).children.at(-1);
+    const field = (name) => form.children.find((child) => child.id === `${domain}-handoff-${name}`);
+    const originalField = form.children.find((child) => child.id === `${domain}-builder-question`);
+    let finish;
+    queue.push(new Promise((resolve) => { finish = resolve; }));
+    const pending = field(kind).listeners.click();
+    const before = sent.length;
+    originalField.value = `${question} against England`;
+    await form.listeners.submit({ preventDefault() {} });
+    assert.equal(sent.length, before, "A revised question must wait for the in-flight field request.");
+    assert.equal(input.value, question, "A blocked revised question must not replace the main input.");
+    finish({ action: "answer", status: "supported", query_budget: { used: 2, maximum: 3 }, continuation: `${domain}-rotated`, summary: {}, rows: [] });
+    await pending;
+    let finishRevised;
+    queue.push(new Promise((resolve) => { finishRevised = resolve; }));
+    const revisedPending = form.listeners.submit({ preventDefault() {} });
+    assert.equal(sent.at(-1).question, `${question} against England`);
+    assert.equal(sent.at(-1).clarification_used, true);
+    assert.equal(sent.at(-1).continuation, `${domain}-rotated`);
+    const afterRevised = sent.length;
+    await field("new").listeners.click();
+    assert.equal(sent.length, afterRevised, "A stale handoff cannot start a fresh query while the revised question runs.");
+    finishRevised({ action: "answer", status: "supported", answer: "Revised answer", query_budget: { used: 3, maximum: 3 }, summary: {}, rows: [] });
+    await revisedPending;
+  }
+}
+
+// A clarification returned by structured fields retains its candidates and continuation.
+for (const [ui, queue, sent, domain] of [[domestic, replies, requests, "domestic"], [intl, intlReplies, intlRequests, "international"]]) {
+  const question = "What is Liz Watson's highest gains in a single match in 2023?";
+  const plan = { domain, shape: "match_record", entity: { type: "player", id: 1, name: "Liz Watson" }, measure: "gain", ranking: "highest", seasons: [2023] };
+  const prefill = { domain, question, shape: "highest", subject_type: "player", subject: "Liz Watson", subjects: ["Liz Watson"], stat: "gain", seasons: [2023], ranking: "highest", interpreted: plan };
+  const input = ui === domestic ? ui.elements.questionInput : ui.elements.input;
+  input.value = question;
+  input.listeners.input();
+  queue.push({ action: "builder", builder_prefill: prefill },
+    { action: "clarify", clarification: "Which player?", missing: ["entity"], candidates: [{ name: "Liz Watson" }], continuation: `${domain}-candidate` },
+    { action: "answer", status: "supported", summary: {}, rows: [] });
+  await (ui === domestic ? ui.runQuestion(question) : ui.submitQuery(question));
+  if (ui === domestic) ui.openBuilderModalUI(dispatched.at(-1).detail.prefill);
+  const form = (ui === domestic ? elements["query-builder-modal"].children.at(-1) : intlElements["query-builder-content"]).children.at(-1);
+  form.children.find((child) => child.id === `${domain}-handoff-subject`).value = "Watson";
+  await form.children.find((child) => child.id === `${domain}-handoff-run`).listeners.click();
+  const content = ui === domestic ? ui.elements.errorBannerActions : intlElements["results-content"];
+  assert.match(textTree(content), /Possible matches: Liz Watson/);
+  const followup = content.children.at(-1);
+  followup.children[1].value = "Liz Watson";
+  followup.children.find((child) => child.id.endsWith("clarification-target")).value = "Watson";
+  await followup.listeners.submit({ preventDefault() {} });
+  assert.equal(sent.at(-1).question, question);
+  assert.equal(sent.at(-1).continuation, `${domain}-candidate`);
+  assert.equal(sent.at(-1).clarification_used, true);
 }
 
 // Structured handoffs must send edited fields, not just the original text.

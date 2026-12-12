@@ -1244,30 +1244,69 @@ function(search = "", limit = "2000", res) {
 
   tryCatch({
     limit <- parse_limit(limit, default = 2000L, maximum = 2000L)
-    parsed_search <- parse_search(search, name = "search")
+    parsed_search <- parse_optional_text(search, name = "search", max_length = 80L)
 
     query <- paste(
+      "WITH selected AS (",
       "SELECT players.player_id, players.canonical_name AS player_name, players.search_name,",
-      "players.short_display_name",
-      "FROM players",
-      "WHERE 1 = 1"
+      "players.short_display_name FROM players WHERE 1 = 1"
     )
     params <- list()
+    placeholder <- function(index) if (inherits(conn, "SQLiteConnection")) "?" else paste0("$", index)
 
     if (!is.null(parsed_search)) {
-      params$search <- paste0("%", normalize_player_search_name(parsed_search), "%")
-      query <- paste0(query, " AND players.search_name LIKE ?search")
+      normalized_search <- normalize_player_search_name(parsed_search)
+      if (!nzchar(normalized_search)) stop("search must include a searchable letter or digit.", call. = FALSE)
+      normalized_search <- paste0("%", normalized_search, "%")
+      params <- list(normalized_search, normalized_search)
+      query <- paste0(query,
+        " AND (players.search_name LIKE ", placeholder(1L), " OR EXISTS (",
+        "SELECT 1 FROM player_aliases WHERE player_aliases.player_id = players.player_id",
+        " AND player_aliases.alias_search_name LIKE ", placeholder(2L), "))")
     }
 
-    query <- paste0(
-      query,
-      " ORDER BY players.canonical_name ASC LIMIT ?limit"
-    )
-    params$limit <- limit
+    params <- c(params, list(limit))
+    query <- paste0(query, " ORDER BY players.canonical_name ASC, players.player_id ASC LIMIT ", placeholder(length(params)), ")")
+    # shortcut: at most 32 distinct aliases of 160 characters per player, increase if archive identities exceed this.
+    alias_aggregate <- if (inherits(conn, "SQLiteConnection")) {
+      "GROUP_CONCAT(alias_search_name, ' ')"
+    } else {
+      "STRING_AGG(alias_search_name, ' ')"
+    }
+    query <- paste(query,
+      ", alias_values AS (",
+      "SELECT DISTINCT player_aliases.player_id, SUBSTR(player_aliases.alias_search_name, 1, 160) AS alias_search_name",
+      "FROM player_aliases JOIN selected ON selected.player_id = player_aliases.player_id",
+      "WHERE player_aliases.alias_search_name IS NOT NULL AND player_aliases.alias_search_name <> ''",
+      "), ranked_aliases AS (",
+      "SELECT player_id, alias_search_name, ROW_NUMBER() OVER (PARTITION BY player_id ORDER BY alias_search_name) AS alias_rank",
+      "FROM alias_values",
+      "), aliases AS (",
+      "SELECT player_id,", alias_aggregate, "AS alias_search_names FROM ranked_aliases",
+      "WHERE alias_rank <= 32 GROUP BY player_id",
+      ")")
+    if (has_player_match_participation(conn)) {
+      query <- paste(query,
+        "SELECT selected.*, COALESCE(aliases.alias_search_names, '') AS alias_search_names,",
+        "CAST(COUNT(DISTINCT participation.match_id) AS integer) AS games_played,",
+        "MIN(participation.season) AS first_season, MAX(participation.season) AS last_season",
+        "FROM selected LEFT JOIN aliases ON aliases.player_id = selected.player_id",
+        "LEFT JOIN player_match_participation participation ON participation.player_id = selected.player_id",
+        "GROUP BY selected.player_id, selected.player_name, selected.search_name, selected.short_display_name, aliases.alias_search_names",
+        "ORDER BY selected.player_name ASC, selected.player_id ASC")
+    } else {
+      query <- paste(query,
+        "SELECT selected.*, COALESCE(aliases.alias_search_names, '') AS alias_search_names,",
+        "NULL AS games_played, NULL AS first_season, NULL AS last_season",
+        "FROM selected LEFT JOIN aliases ON aliases.player_id = selected.player_id",
+        "ORDER BY selected.player_name ASC, selected.player_id ASC")
+    }
 
-    list(data = query_rows(conn, query, params))
+    list(data = DBI::dbGetQuery(conn, query, params = params))
   }, error = function(error) {
-    handle_request_error(error, res)
+    # Database errors can contain the search; never log them here.
+    timeout <- grepl("statement timeout|canceling statement|query_canceled", conditionMessage(error), ignore.case = TRUE)
+    handle_request_error(simpleError(if (timeout) "statement timeout" else "directory request failed"), res)
   })
 }
 

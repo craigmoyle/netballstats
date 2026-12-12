@@ -369,14 +369,27 @@ try {
       await page.goto(`${origin}/${c.domain === "domestic" ? "query" : "international/query"}/`, { waitUntil: "domcontentloaded" });
       const input = c.domain === "domestic" ? page.getByLabel("Question", { exact: true }) : page.getByLabel("Ask a question");
       const submit = page.getByRole("button", { name: c.domain === "domestic" ? "Ask the archive" : "Submit question" });
-      await input.fill(c.question);
-      assert.equal(await input.inputValue(), c.question, "question was truncated");
+      const starterCase = ["D01", "D07", "I01", "I04"].includes(c.id);
+      if (starterCase && c.domain === "domestic") await page.locator("#query-support summary").click();
+      const starter = page.locator(c.domain === "domestic" ? "#example-strip button[data-example]" : "#query-help button[data-example]").filter({ hasText: c.question });
+      if (!starterCase) {
+        await input.fill(c.question);
+        assert.equal(await input.inputValue(), c.question, "question was truncated");
+      }
       await snapshot(c.id);
       const pending = page.waitForResponse((response) => response.url() === askUrl && response.request().method() === "POST", { timeout: 30000 });
       const eventName = c.domain === "domestic" ? "ask_stats_submitted" : "international_query_submitted";
       const telemetryPost = page.waitForRequest((req) => req.url() === `${origin}/api/telemetry` && req.method() === "POST" && (req.postData() || "").includes(eventName), { timeout: 10000 }).catch(() => null);
-      await submit.click();
+      if (starterCase) {
+        assert.equal(await starter.count(), 1, "missing validated starter");
+        await starter.focus();
+        await page.keyboard.press("Enter");
+      } else await submit.click();
       const response = await pending;
+      if (starterCase) {
+        assert.equal(await input.inputValue(), c.question, "starter did not fill the question");
+        assert.equal(await starter.isVisible(), true, "starter disappeared after running");
+      }
       assert.equal(response.status(), 200, "HTTP status");
       const payload = response.request().postDataJSON();
       assert.deepEqual(payload, { domain: c.domain, question: c.question, clarification_used: false }, "incorrect POST payload");

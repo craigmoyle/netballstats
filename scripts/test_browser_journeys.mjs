@@ -1524,8 +1524,12 @@ try {
   await page.locator("#int-competition-season-panel > summary").click();
   await page.waitForFunction(() => /recorded final match scores/i.test(document.querySelector("#int-competition-coverage")?.textContent || ""));
   await page.locator('[data-panel="team-leaders"][data-view-mode="table"]').click();
-  await page.locator("#int-archive-filter-desk > summary").click();
-  await page.locator("#int-archive-advanced > summary").click();
+  if (!await page.locator("#int-archive-filter-desk").evaluate((element) => element.open)) {
+    await page.locator("#int-archive-filter-desk > summary").click();
+  }
+  if (!await page.locator("#int-archive-advanced").evaluate((element) => element.open)) {
+    await page.locator("#int-archive-advanced > summary").click();
+  }
   await page.locator("#int-team-stat").selectOption("goals");
   await page.waitForFunction(() => /verified team match stats/i.test(document.querySelector("#int-team-coverage")?.textContent || ""));
   await page.waitForFunction(() => /verified stats for both teams/i.test(document.querySelector("#int-competition-coverage")?.textContent || ""));

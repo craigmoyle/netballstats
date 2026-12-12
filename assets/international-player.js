@@ -1,15 +1,16 @@
 const PlayerShared = window.NetballPlayerShared;
 
 function normaliseInternationalProfile(profile, helpers) {
+  const statOrder = ["goals", "goalAttempts", ...helpers.PLAYER_STAT_ORDER];
   const seasonData = profile.stats?.seasons || {};
   const teamRows = profile.stats?.season_teams || [];
   const seasons = [...new Set([...Object.keys(seasonData), ...teamRows.map((entry) => entry.season)].map(Number))]
-    .filter(Number.isFinite)
+    .filter((season) => Number.isInteger(season) && season > 0)
     .sort((left, right) => right - left)
     .map((season) => {
       const rows = seasonData[season] || [];
       const teams = teamRows.filter((entry) => Number(entry.season) === season);
-      const stats = helpers.normaliseStatRows(rows, {
+      const stats = helpers.normaliseStatRows(rows.filter((entry) => entry.total != null), {
         totalKey: "total",
         averageKey: "average",
         gamesKey: "games"
@@ -25,8 +26,8 @@ function normaliseInternationalProfile(profile, helpers) {
   const squadNames = [...new Set(seasons.flatMap((season) => season.squadNames))];
   const teamCount = teamRows.length && teamRows.every((entry) => entry.squad_id != null)
     ? new Set(teamRows.map((entry) => Number(entry.squad_id))).size : squadNames.length;
-  const careerStats = helpers.PLAYER_STAT_ORDER
-    .map((stat) => (profile.stats?.career || []).find((entry) => entry.stat === stat))
+  const careerStats = statOrder
+    .map((stat) => (profile.stats?.career || []).find((entry) => entry.stat === stat && entry.total != null))
     .filter(Boolean)
     .map((entry) => ({
       stat: entry.stat,
@@ -48,6 +49,7 @@ function normaliseInternationalProfile(profile, helpers) {
       squadNames
     },
     availableStats: profile.stats?.available || [],
+    statOrder,
     careerStats,
     seasons
   };

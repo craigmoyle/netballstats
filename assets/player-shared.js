@@ -79,7 +79,7 @@
     for (const season of profile.seasons || []) {
       for (const stat of season.stats.keys()) available.add(stat);
     }
-    return PLAYER_STAT_ORDER.filter((stat) => available.has(stat));
+    return (profile.statOrder || PLAYER_STAT_ORDER).filter((stat) => available.has(stat));
   }
 
   function parsePlayerId(locationLike = global.location) {
@@ -270,7 +270,7 @@
       return [
         {
           label: "Career span",
-          value: overview.firstSeason && overview.lastSeason ? `${overview.firstSeason}–${overview.lastSeason}` : "Single season",
+          value: overview.firstSeason && overview.lastSeason ? `${overview.firstSeason}–${overview.lastSeason}` : "Season span unavailable",
           note: `${formatNumber(overview.seasons)} seasons`
         },
         { label: "Games", value: formatNumber(overview.games), note: `${formatNumber(overview.teams)} ${config.groupNoun || "clubs"}` },
@@ -324,7 +324,7 @@
       const { overview } = profile;
       const seasonSpan = overview.firstSeason && overview.lastSeason
         ? `${overview.firstSeason}–${overview.lastSeason}`
-        : "Single-season";
+        : "Season span unavailable";
       return buildSurfaceCitationText({
         scope: config.scope,
         segments: [
@@ -374,9 +374,9 @@
       elements.playerName.textContent = profile.name;
       elements.playerSubtitle.textContent = `${config.recordLabel} ${profile.playerId ?? ""}`.trim();
       const seasonSpan = profile.overview.firstSeason && profile.overview.lastSeason
-        ? `${profile.overview.firstSeason}–${profile.overview.lastSeason}`
-        : "Single-season";
-      elements.playerIntro.textContent = `${seasonSpan} dossier · ${formatNumber(profile.overview.games)} games across ${formatNumber(profile.overview.seasons)} seasons and ${formatNumber(profile.overview.teams)} ${config.groupNoun || "clubs"}.`;
+        ? `${profile.overview.firstSeason}–${profile.overview.lastSeason} dossier`
+        : "Season span unavailable";
+      elements.playerIntro.textContent = `${seasonSpan} · ${formatNumber(profile.overview.games)} games across ${formatNumber(profile.overview.seasons)} seasons and ${formatNumber(profile.overview.teams)} ${config.groupNoun || "clubs"}.`;
       elements.summaryGames.textContent = formatNumber(profile.overview.games);
       elements.summarySeasons.textContent = formatNumber(profile.overview.seasons);
       elements.summaryTeams.textContent = formatNumber(profile.overview.teams);

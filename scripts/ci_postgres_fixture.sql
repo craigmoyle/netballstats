@@ -133,6 +133,9 @@ INSERT INTO players (
 
 INSERT INTO player_aliases (player_id, alias_name, alias_search_name)
 SELECT player_id, player_name, regexp_replace(lower(player_name), '[^a-z0-9]+', '', 'g') FROM players;
+INSERT INTO player_aliases VALUES
+  (1, 'Alex O''Neil', 'alexoneil'),
+  (1, 'Alex O-Neil', 'alexoneil');
 
 INSERT INTO matches (
   match_id, season, competition_phase, round_number, game_number,

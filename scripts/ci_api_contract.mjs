@@ -50,6 +50,14 @@ for (const path of ["/team-leaders?stat=timeInPossession", "/team-game-highs?sta
 result = await request("/player-profile?player_id=1");
 assert.equal(result.response.status, 200);
 assert.ok(!result.body.available_stats.includes("centrePassToGoalPerc"));
+assert.deepEqual(result.body.season_summaries.map((row) => [row.season, row.squad_names]), [
+  [2025, ["Harbour Hawks"]], [2024, ["Harbour Hawks"]]
+]);
+result = await request("/player-profile?player_id=2");
+assert.equal(result.response.status, 200);
+assert.deepEqual(result.body.season_summaries.map((row) => [row.season, row.squad_names]), [
+  [2025, ["Desert Sparks"]], [2024, ["Desert Sparks"]]
+]);
 result = await request("/query", { method: "POST", body: JSON.stringify({ builder_source: true, shape: "record", stat: "timeInPossession" }) });
 assert.equal(result.response.status, 400);
 for (const path of ["/query", "/query/parse"]) {
@@ -65,12 +73,37 @@ result = await request("/players?limit=1");
 assert.equal(result.response.status, 200);
 assert.equal(result.body.data.length, 1);
 assert.equal(result.body.data[0].player_name, "Alex Archer");
+assert.deepEqual(new Set(result.body.data[0].alias_search_names.split(" ")), new Set(["alexarcher", "alexoneil"]));
+result = await request("/players");
+assert.equal(result.response.status, 200);
+assert.equal(result.body.data.length, 2);
+assert.deepEqual(new Set(result.body.data.find((player) => player.player_id === 1).alias_search_names.split(" ")), new Set(["alexarcher", "alexoneil"]));
+assert.equal(result.body.data.find((player) => player.player_id === 2).alias_search_names, "tahliaturner");
 
 for (const [name, id] of [["Alex Archer", 1], ["Tahlia Turner", 2]]) {
   result = await request(`/players?search=${encodeURIComponent(name)}`);
   assert.equal(result.response.status, 200);
   assert.deepEqual(result.body.data.map((player) => [player.player_id, player.player_name]), [[id, name]]);
+  assert.deepEqual([result.body.data[0].games_played, result.body.data[0].first_season, result.body.data[0].last_season], [2, 2024, 2025]);
 }
+
+for (const search of ["Alex O'Neil", "alex o-neil", "Alex Oneil", "Alex O’Neil", "Alex O%Neil"]) {
+  result = await request(`/api/players?search=${encodeURIComponent(search)}&limit=1`);
+  assert.equal(result.response.status, 200);
+  assert.deepEqual(result.body.data.map((player) => [player.player_id, player.player_name, player.games_played, player.first_season, player.last_season]), [
+    [1, "Alex Archer", 2, 2024, 2025]
+  ]);
+}
+// Alias search on the existing stats endpoint must work both across and within seasons.
+for (const season of ["", "&season=2024", "&season=2025"]) {
+  result = await request(`/player-leaders?stat=intercepts&search=O%27Neil${season}`);
+  assert.equal(result.response.status, 200);
+  assert.deepEqual(result.body.data.map((player) => player.player_id), [1]);
+}
+result = await request("/players?search=%25");
+assert.equal(result.response.status, 400);
+result = await request("/players?limit=2001");
+assert.equal(result.response.status, 400);
 
 result = await request("/international/players");
 assert.equal(result.response.status, 200);

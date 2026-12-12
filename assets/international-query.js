@@ -24,6 +24,7 @@ const askContinuation = createAskContinuation(postJson);
 const elements = {
   form: document.getElementById("query-form"),
   input: document.getElementById("question-input"),
+  clear: document.getElementById("query-clear"),
   status: document.getElementById("query-status"),
   help: document.getElementById("query-help"),
   results: document.getElementById("query-results"),
@@ -201,8 +202,6 @@ function correctedEntityQuestion(original, target, reply) {
   // shortcut: the API provides no entity spans; require an explicit unique target until it does.
   if (!target || !reply) return null;
   const pattern = new RegExp(target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
-  if (pattern.test(reply)) return null;
-  pattern.lastIndex = 0;
   const match = pattern.exec(original);
   if (!match) return null;
   pattern.lastIndex = match.index + 1;
@@ -210,8 +209,8 @@ function correctedEntityQuestion(original, target, reply) {
   const before = original.slice(0, match.index);
   const after = original.slice(match.index + match[0].length);
   if (/[\p{L}\p{N}_'’\-]$/u.test(before) || /^[\p{L}\p{N}_\-]/u.test(after) || /^['’](?!s\b)/i.test(after)) return null;
-  const revised = before + reply + after;
-  return revised === original ? null : revised;
+  if (match[0].toLowerCase() === reply.toLowerCase()) return null;
+  return before + reply + after;
 }
 
 function unsupportedMessage(reason) {
@@ -226,7 +225,9 @@ function unsupportedMessage(reason) {
   return "That question cannot be answered from this archive.";
 }
 
-function showClarificationForm() {
+function showClarificationForm(candidates = []) {
+  const names = [...new Set(candidates.map((candidate) => typeof candidate === "string" ? candidate : candidate?.name).filter((name) => typeof name === "string" && name.trim()))];
+  if (names.length) appendText(elements.resultsContent, "p", `Possible matches: ${names.join(", ")}. Choose a name and identify the text to replace, or edit the original question.`);
   const form = document.createElement("form");
   form.className = "field";
   const label = document.createElement("label");
@@ -311,15 +312,15 @@ function renderResult(question, result) {
     if (shown) {
       appendText(elements.resultsContent, "p", `Showing ${shown} of ${formatNumber(count)} ${unit}.${result.summary?.evidence_truncated || count > shown || rows.length > shown ? " Evidence truncated." : ""}`, "query-answer__meta");
     } else {
-      appendText(elements.resultsContent, "p", count > 0 ? `Matching performances found, but evidence rows are unavailable.${result.summary?.evidence_truncated ? " Evidence truncated." : ""}` : "No matching records.", "query-answer__meta");
+      appendText(elements.resultsContent, "p", count > 0 ? `Matching performances found, but evidence rows are unavailable.${result.summary?.evidence_truncated ? " Evidence truncated." : ""}` : "No matching records. Try a different season, team or stat, or choose an example above.", "query-answer__meta");
     }
     renderRows(elements.resultsContent, result);
   }
 
+  if (result.action === "unsupported") appendText(elements.resultsContent, "p", "Edit your question or choose an example above.", "query-answer__meta");
   if (elements.results) elements.results.hidden = false;
   if (elements.builder) elements.builder.hidden = true;
-  if (elements.help) elements.help.hidden = true;
-  if (result.status === "clarify" && pendingClarification) showClarificationForm();
+  if (result.status === "clarify" && pendingClarification) showClarificationForm(Array.isArray(result.candidates) ? result.candidates : []);
 }
 
 function renderBuilder(question, result) {
@@ -407,14 +408,15 @@ function renderBuilder(question, result) {
     }
     if (answer.action === "clarify") {
       pendingClarification = { question: revised, missing: answer.missing || [] };
-      renderResult(revised, { status: "clarify", answer: answer.clarification });
+      renderResult(revised, { ...answer, status: "clarify" });
       showStatus(askContinuation.ready() ? (answer.clarification || "One detail is missing.") : "This query can no longer continue. Start a new question in the main form.", askContinuation.ready() ? "neutral" : "error", { kicker: "Need one detail" });
       return;
     }
     pendingClarification = null;
     renderResult(revised, answer);
-    showStatus("Archive answer ready.", "success", { kicker: "Ready" });
-  }, () => activeBuilderHandoff === form && !elements.builder?.hidden && form.parentElement === elements.builderContent && elements.input?.value.trim() === question.trim(), { sendDraft: (body, continuing) => askContinuation.send(body, continuing), canContinue: () => askContinuation.ready(), formatStatLabel, getInputGeneration: () => inputGeneration });
+    const supported = answer.action === "answer" && answer.status === "supported";
+    showStatus(supported ? "Archive answer ready." : "Edit your question or choose an example above.", supported ? "success" : "error", { kicker: supported ? "Ready" : "Not supported" });
+  }, () => !questionRunning && activeBuilderHandoff === form && !elements.builder?.hidden && form.parentElement === elements.builderContent && elements.input?.value.trim() === question.trim(), { sendDraft: (body, continuing) => askContinuation.send(body, continuing), canContinue: () => askContinuation.ready(), formatStatLabel, getInputGeneration: () => inputGeneration });
   const status = document.createElement("p");
   status.setAttribute("role", "status");
   const button = document.createElement("button");
@@ -433,6 +435,10 @@ function renderBuilder(question, result) {
       status.textContent = "The combined question must be 500 characters or fewer.";
       return;
     }
+    if (!askContinuation.ready()) {
+      status.textContent = "This query is busy or can no longer continue. Wait or start a new question in the main form.";
+      return;
+    }
     if (elements.input) elements.input.value = refined;
     await submitQuery(refined, false, true);
   });
@@ -440,7 +446,6 @@ function renderBuilder(question, result) {
   activeBuilderHandoff = form;
   if (elements.builder) elements.builder.hidden = false;
   if (elements.results) elements.results.hidden = true;
-  if (elements.help) elements.help.hidden = true;
   input.focus();
 }
 
@@ -460,6 +465,7 @@ function startComparison() {
   inputGeneration += 1;
   askContinuation.reset();
   questionRunning = false;
+  elements.help?.querySelectorAll("[data-example]").forEach((button) => { button.disabled = false; });
   cancelComparisonRequest();
   pendingClarification = null;
   clarificationForm?.remove();
@@ -469,7 +475,6 @@ function startComparison() {
   if (elements.input) elements.input.value = "";
   if (elements.results) elements.results.hidden = true;
   if (elements.builder) elements.builder.hidden = true;
-  if (elements.help) elements.help.hidden = true;
   elements.comparisonForm?.reset();
   if (elements.comparisonStatus) elements.comparisonStatus.textContent = "";
   if (elements.comparisonPanel) elements.comparisonPanel.hidden = false;
@@ -559,7 +564,6 @@ async function submitQuery(question, followup = false, builderRetry = false, tar
   if (questionRunning) return;
   question = question.trim();
   if (!question) {
-    pendingClarification = null;
     showStatus("Please enter a question.", "error");
     return;
   }
@@ -567,11 +571,16 @@ async function submitQuery(question, followup = false, builderRetry = false, tar
     showStatus("This question still needs a change before it can run. Edit it in the builder or above.", "error");
     return;
   }
-  if (followup && !pendingClarification) {
-    showStatus("This query can no longer continue. Start a new question in the main form.", "error");
+  if (followup && (!pendingClarification || elements.input?.value.trim() !== pendingClarification.question)) {
+    showStatus("Edit the original question and submit it, or start a new question.", "error");
     return;
   }
-  let request = { question, used: false };
+  const editedClarification = !followup && !builderRetry && pendingClarification;
+  if (editedClarification && question === pendingClarification.question) {
+    showStatus("Answer the follow-up or edit the original question before continuing.", "error");
+    return;
+  }
+  let request = { question, used: Boolean(editedClarification) };
   if (followup && pendingClarification) {
     const entityCorrection = isEntityCorrection(pendingClarification.missing);
     const revised = entityCorrection
@@ -591,10 +600,12 @@ async function submitQuery(question, followup = false, builderRetry = false, tar
     showStatus("The combined question must be 500 characters or fewer. Shorten it and try again.", "error");
     return;
   }
-  const expectedInput = request.used ? pendingClarification.question : question;
+  const expectedInput = followup ? pendingClarification.question : question;
   if (!request.used) pendingClarification = null;
   if (typeof postJson !== "function") {
-    showStatus("The query service is unavailable right now.", "error");
+    if (elements.results) elements.results.hidden = true;
+    if (elements.builder) elements.builder.hidden = true;
+    showStatus("The query service is unavailable. Try again or choose an example above.", "error");
     return;
   }
 
@@ -603,6 +614,7 @@ async function submitQuery(question, followup = false, builderRetry = false, tar
   const inputAtRequest = inputGeneration;
   const runningRequest = {};
   questionRunning = runningRequest;
+  elements.help?.querySelectorAll("[data-example]").forEach((button) => { button.disabled = true; });
   showLoadingStatus(["Checking the archive…", "Running the query…", "Preparing the answer…"], "Searching");
 
   try {
@@ -621,7 +633,7 @@ async function submitQuery(question, followup = false, builderRetry = false, tar
       renderBuilder(request.question, result);
       showStatus(askContinuation.ready() ? "This question could not run as asked. Edit it before trying again." : "This query can no longer continue. Start a new question in the main form.", askContinuation.ready() ? "neutral" : "error", { kicker: "Builder" });
     } else if (result.action === "clarify") {
-      renderResult(request.question, { status: "clarify", answer: result.clarification });
+      renderResult(request.question, { ...result, status: "clarify" });
       showStatus(askContinuation.ready() ? `${result.clarification || "One detail is missing."} Answer the follow-up, or edit your original question.` : "This query can no longer continue. Start a new question in the main form.", askContinuation.ready() ? "neutral" : "error", { kicker: "Need one detail" });
     } else {
       renderResult(request.question, result);
@@ -644,13 +656,20 @@ async function submitQuery(question, followup = false, builderRetry = false, tar
       clarificationForm?.remove();
       clarificationForm = null;
       showStatus("This query can no longer continue. Start a new question in the main form.", "error");
-    } else showStatus(error.message || "Unable to process your question right now.", "error");
+    } else {
+      if (elements.results) elements.results.hidden = true;
+      if (elements.builder) elements.builder.hidden = true;
+      showStatus("The query could not be completed. Try again or choose an example above.", "error");
+    }
     trackEvent("international_query_error", {
       question_length: question.length,
       error_type: error.name || "unknown"
     });
   } finally {
-    if (questionRunning === runningRequest) questionRunning = false;
+    if (questionRunning === runningRequest) {
+      questionRunning = false;
+      elements.help?.querySelectorAll("[data-example]").forEach((button) => { button.disabled = false; });
+    }
   }
 }
 
@@ -658,7 +677,6 @@ function handleSubmit(event) {
   event.preventDefault();
   const question = elements.input?.value.trim() || "";
   if (!question) {
-    pendingClarification = null;
     showStatus("Please enter a question.", "error");
     return;
   }
@@ -674,17 +692,50 @@ function initialise() {
     cancelComparisonRequest();
   });
   elements.form?.addEventListener("submit", handleSubmit);
-  elements.input?.addEventListener("input", () => {
+  elements.clear?.addEventListener("click", () => {
     inputGeneration += 1;
     askContinuation.reset();
+    questionRunning = false;
+    pendingClarification = null;
+    clarificationForm?.remove();
+    clarificationForm = null;
+    lastBuilderQuestion = "";
+    activeBuilderHandoff = null;
+    cancelComparisonRequest();
+    elements.help?.querySelectorAll("[data-example]").forEach((button) => { button.disabled = false; });
+    if (elements.results) elements.results.hidden = true;
+    if (elements.builder) elements.builder.hidden = true;
+    if (elements.input) {
+      elements.input.value = "";
+      elements.input.focus();
+    }
+    showStatus("");
+  });
+  elements.help?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-example]");
+    if (!button || questionRunning) return;
+    askContinuation.reset();
+    pendingClarification = null;
+    clarificationForm?.remove();
+    clarificationForm = null;
+    lastBuilderQuestion = "";
+    const question = button.getAttribute("data-example") || "";
+    elements.input.value = question;
+    void submitQuery(question);
+  });
+  elements.input?.addEventListener("input", () => {
+    inputGeneration += 1;
+    if (!pendingClarification || questionRunning) askContinuation.reset();
     if (questionRunning) showStatus("");
     questionRunning = false;
+    elements.help?.querySelectorAll("[data-example]").forEach((button) => { button.disabled = false; });
     cancelComparisonRequest();
-    if (pendingClarification && elements.input.value.trim() !== pendingClarification.question) {
-      pendingClarification = null;
-      clarificationForm?.remove();
-      clarificationForm = null;
-      showStatus("");
+    if (pendingClarification) {
+      showStatus(!askContinuation.ready()
+        ? "This query can no longer continue. Clear it to start a new question."
+        : elements.input.value.trim() === pendingClarification.question
+          ? "Answer the follow-up, or edit the original question."
+          : "Submit the edited question to continue, or clear it to start a new question.");
     }
   });
   if (elements.help) elements.help.hidden = false;

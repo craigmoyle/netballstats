@@ -23,7 +23,7 @@ const appJs = readFingerprintedAsset("app.js");
 
 assert.match(indexHtml, /archive-control-desk/, "Expected homepage build to include archive-control-desk");
 assert.doesNotMatch(indexHtml, /archive-context-note/, "Expected homepage build to remove archive-context-note");
-assert.match(indexHtml, /archive-control-desk__header/, "Expected homepage build to include archive-control-desk__header");
+assert.match(indexHtml, /id="archive-filter-desk"/, "Expected homepage build to include the filter desk disclosure");
 assert.match(indexHtml, /id="archive-advanced"/, "Expected homepage build to keep archive advanced controls");
 assert.match(playerHtml, /player-dossier/, "Expected player build to include player-dossier");
 assert.match(playerHtml, /player-dossier__ledger/, "Expected player build to include player-dossier__ledger");

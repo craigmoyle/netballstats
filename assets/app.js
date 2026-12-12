@@ -18,6 +18,8 @@ const {
   buildSurfaceCitationText,
   bindSurfaceCitationCopy,
   bindArchiveFilterRailOpen,
+  createStatPicker,
+  renderArchiveFilterChips = () => {},
   debounce = (fn) => fn,
   fetchJson,
   getMeta,
@@ -144,6 +146,7 @@ const elements = {
   archiveFilterRail: document.getElementById("archive-filter-rail"),
   archiveFilterRailSummary: document.getElementById("archive-filter-rail-summary"),
   archiveFilterRailOpen: document.getElementById("archive-filter-rail-open"),
+  archiveFilterChips: document.getElementById("archive-filter-chips"),
   seasonScopeNote: document.getElementById("season-scope-note"),
   playerLeadersPanel: document.getElementById("player-leaders-panel"),
   teamLeadersPanel: document.getElementById("team-leaders-panel"),
@@ -156,6 +159,8 @@ const elements = {
   round: document.getElementById("round"),
   teamStat: document.getElementById("team-stat"),
   playerStat: document.getElementById("player-stat"),
+  teamStatSearch: document.getElementById("team-stat-search"),
+  playerStatSearch: document.getElementById("player-stat-search"),
   archiveMode: document.getElementById("archive-mode"),
   archiveModeHint: document.getElementById("archive-mode-hint"),
   archiveModeButtons: document.querySelectorAll("[data-archive-mode]"),
@@ -212,8 +217,17 @@ const elements = {
   seasonActionButtons: document.querySelectorAll("[data-season-action]")
 };
 
+const teamStatPicker = createStatPicker({ select: elements.teamStat, search: elements.teamStatSearch, note: document.getElementById("team-stat-availability"), scope: "domestic", entity: "team" });
+const playerStatPicker = createStatPicker({ select: elements.playerStat, search: elements.playerStatSearch, note: document.getElementById("player-stat-availability"), scope: "domestic", entity: "player" });
+
 let autoApplyReady = false;
 let archiveResultsReady = false;
+
+function invalidateFilterResults() {
+  if (autoApplyReady) runQuerySeq += 1;
+  teamStatPicker.setResult(null);
+  playerStatPicker.setResult(null);
+}
 const scheduleFilterApply = debounce(() => {
   if (!autoApplyReady || !state.meta) {
     return;
@@ -688,7 +702,8 @@ function syncHomeUrlState() {
   }
 
   syncFiltersFromForm();
-  const params = new URLSearchParams();
+  const params = new URLSearchParams(window.location.search);
+  ["seasons", "team_id", "round", "team_stat", "player_stat", "metric", "ranking", "archive_mode", "player_search"].forEach((key) => params.delete(key));
   const filters = state.filters;
 
   if (filters.seasons.length) {
@@ -721,9 +736,9 @@ function syncHomeUrlState() {
     params.set("player_search", filters.playerSearch);
   }
 
-  const nextUrl = params.toString()
+  const nextUrl = (params.toString()
     ? `${window.location.pathname}?${params.toString()}`
-    : window.location.pathname;
+    : window.location.pathname) + window.location.hash;
   window.history.replaceState(null, "", nextUrl);
 }
 
@@ -787,6 +802,9 @@ function applyHomeUrlState(meta) {
     elements.playerSearch.value = playerSearch;
   }
 
+  if (elements.archiveAdvanced && (teamId || round || playerSearch || ranking === "lowest" || archiveMode === "records")) {
+    elements.archiveAdvanced.open = true;
+  }
   renderFilterSummary();
   return true;
 }
@@ -827,15 +845,18 @@ function renderFilterSummary() {
   if (elements.seasonScopeNote) {
     elements.seasonScopeNote.hidden = !isAllSeasonsScope(state.filters.seasons);
   }
-  if (elements.archiveAdvanced) {
-    const hasTighterSlice = Boolean(
-      state.filters.teamId
-      || state.filters.round
-      || state.filters.playerSearch
-      || state.filters.rankingMode !== "highest"
-    );
-    elements.archiveAdvanced.open = hasTighterSlice;
-  }
+  teamStatPicker.refresh();
+  playerStatPicker.refresh();
+  renderArchiveFilterChips(elements.archiveFilterChips, [
+    seasonSummaryLabel(state.filters.seasons),
+    ...(state.filters.teamId ? [teamLabel(state.filters.teamId)] : []),
+    ...(state.filters.round ? [`Round ${state.filters.round}`] : []),
+    ...(state.filters.playerSearch ? [`Player search: ${state.filters.playerSearch}`] : []),
+    `Team: ${currentTeamStatLabel()}`,
+    `Player: ${currentPlayerStatLabel()}`,
+    isRecordMode() ? "Single-game records" : statModeDescriptor(),
+    rankingModeDescriptor()
+  ]);
   if (elements.teamLeadersChartTitle) {
     elements.teamLeadersChartTitle.textContent = isRecordMode()
       ? `${rankingModeLabel()} team records by ${currentTeamStatLabel()}`
@@ -848,7 +869,6 @@ function renderFilterSummary() {
   }
   updateValueHeadings();
   renderArchiveCitation();
-  syncArchiveFilterDeskOpen();
   syncArchiveFilterRailState();
 }
 
@@ -883,24 +903,6 @@ function renderArchiveCitation() {
   );
 }
 
-function syncArchiveFilterDeskOpen() {
-  if (!elements.archiveFilterDesk) {
-    return;
-  }
-
-  const urlHasFilters = Boolean(new URL(window.location.href).searchParams.toString());
-  syncFiltersFromForm();
-  const hasTighterSlice = Boolean(
-    state.filters.teamId
-    || state.filters.round
-    || state.filters.playerSearch
-    || state.filters.rankingMode !== "highest"
-    || state.filters.archiveMode !== "aggregate"
-    || state.filters.statMode !== "total"
-  );
-  elements.archiveFilterDesk.open = urlHasFilters || hasTighterSlice;
-}
-
 function applyMeta(meta) {
   state.meta = meta;
   renderSeasonChoices(meta.seasons || []);
@@ -910,16 +912,10 @@ function applyMeta(meta) {
     meta.teams.map((team) => ({ value: `${team.squad_id}`, label: team.squad_name })),
     "All teams"
   );
-  populateSelect(
-    elements.teamStat,
-    meta.team_stats.map((stat) => ({ value: stat, label: formatStatLabel(stat) })),
-    "Choose a team stat"
-  );
-  populateSelect(
-    elements.playerStat,
-    meta.player_stats.map((stat) => ({ value: stat, label: formatStatLabel(stat) })),
-    "Choose a player stat"
-  );
+  if (elements.teamStatSearch) elements.teamStatSearch.value = "";
+  if (elements.playerStatSearch) elements.playerStatSearch.value = "";
+  teamStatPicker.setStats(meta.team_stats || []);
+  playerStatPicker.setStats(meta.player_stats || []);
 
   const defaultSeason = meta.default_season ? `${meta.default_season}` : "";
   setSelectedSeasons(defaultSeason ? [defaultSeason] : []);
@@ -1504,6 +1500,8 @@ async function runQueries() {
   }
 
   syncFiltersFromForm();
+  teamStatPicker.setResult(null);
+  playerStatPicker.setResult(null);
   renderFilterSummary();
   showLoadingStatus(ARCHIVE_LOADING_MESSAGES, "Loading archive");
   state.results.teamLeaderRows = [];
@@ -1515,6 +1513,13 @@ async function runQueries() {
     seasons: state.filters.seasons,
     team_id: state.filters.teamId,
     round: state.filters.round
+  };
+  const filtered = Boolean(state.filters.teamId || state.filters.round || state.filters.playerSearch || state.filters.rankingMode !== "highest" || state.filters.statMode !== "total" || isRecordMode());
+  const recordPickerResult = (picker, payload) => {
+    if (seq === runQuerySeq && !payload.error && Array.isArray(payload.data)) {
+      picker.setResult({ empty: !payload.data.length, filtered });
+    }
+    return payload;
   };
 
   try {
@@ -1535,7 +1540,7 @@ async function runQueries() {
           ranking: state.filters.rankingMode,
           limit: leaderboardFetchLimit
         }
-      ),
+      ).then((payload) => recordPickerResult(teamStatPicker, payload)),
       fetchJson(
         isRecordMode() ? "/player-game-highs" : "/player-leaders",
         {
@@ -1546,7 +1551,7 @@ async function runQueries() {
           ranking: state.filters.rankingMode,
           limit: leaderboardFetchLimit
         }
-      )
+      ).then((payload) => recordPickerResult(playerStatPicker, payload))
     ]);
     const teamLeaderRows = teamLeadersPayload.data || [];
     const playerLeaderRows = playerLeadersPayload.data || [];
@@ -1641,15 +1646,15 @@ elements.filtersForm.addEventListener("submit", (event) => {
   runQueries();
 });
 
-elements.filtersForm.addEventListener("input", () => {
+function handleFilterEdit(event) {
+  if (event.target === elements.teamStatSearch || event.target === elements.playerStatSearch) return;
+  invalidateFilterResults();
   renderFilterSummary();
   scheduleFilterApply();
-});
+}
 
-elements.filtersForm.addEventListener("change", () => {
-  renderFilterSummary();
-  scheduleFilterApply();
-});
+elements.filtersForm.addEventListener("input", handleFilterEdit);
+elements.filtersForm.addEventListener("change", handleFilterEdit);
 
 elements.seasonActionButtons.forEach((button) => {
   button.addEventListener("click", () => {
@@ -1657,10 +1662,9 @@ elements.seasonActionButtons.forEach((button) => {
       return;
     }
 
+    invalidateFilterResults();
     const action = button.dataset.seasonAction;
-    if (action === "all") {
-      setSelectedSeasons((state.meta.seasons || []).map((season) => `${season}`));
-    } else if (action === "clear") {
+    if (action === "all" || action === "clear") {
       setSelectedSeasons([]);
     } else if (action === "latest") {
       setSelectedSeasons(state.meta.default_season ? [`${state.meta.default_season}`] : []);
@@ -1677,6 +1681,7 @@ elements.resetFilters.addEventListener("click", () => {
   }
 
   trackEvent("archive_filters_reset", archiveTelemetryProperties());
+  invalidateFilterResults();
   flushFilterApply();
   applyMeta(state.meta);
   syncHomeUrlState();
@@ -1685,6 +1690,7 @@ elements.resetFilters.addEventListener("click", () => {
 
 elements.rankingButtons.forEach((button) => {
   button.addEventListener("click", () => {
+    invalidateFilterResults();
     setRankingMode(button.dataset.rankingMode);
     renderFilterSummary();
     scheduleFilterApply();
@@ -1693,6 +1699,7 @@ elements.rankingButtons.forEach((button) => {
 
 elements.archiveModeButtons.forEach((button) => {
   button.addEventListener("click", () => {
+    invalidateFilterResults();
     setArchiveMode(button.dataset.archiveMode);
     renderFilterSummary();
     scheduleFilterApply();
