@@ -2786,10 +2786,11 @@ elements.clearQuestion.addEventListener("click", () => {
 
 if (elements.openBuilderTrigger) {
   elements.openBuilderTrigger.addEventListener("click", () => {
+    const clearDisplay = questionRunning || pendingClarification || lastBuilderQuestion;
     inputGeneration += 1;
     askContinuation.reset();
     pendingClarification = null;
-    setIdleState();
+    if (clearDisplay) setIdleState();
     showStatus("");
     openBuilderModal({});
   });

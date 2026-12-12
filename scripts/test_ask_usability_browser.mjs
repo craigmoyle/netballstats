@@ -71,6 +71,43 @@ try {
       assert.equal(await button.isVisible(), true, "Examples stay available after results");
       assert.equal(new URL(page.url()).searchParams.has("q"), false);
     }
+    if (domain === "domestic") {
+      const headline = await page.locator("#answer-headline").textContent();
+      const evidence = await page.locator("#query-rows-body").textContent();
+      await page.getByRole("button", { name: "Open the builder" }).click();
+      assert.equal(await page.locator("#answer-headline").textContent(), headline, "Opening the builder must preserve the previous answer");
+      assert.equal(await page.locator("#query-rows-body").textContent(), evidence, "Opening the builder must preserve the evidence");
+      await page.locator("#query-builder-modal .builder-modal__close").click();
+
+      let releaseInterrupted;
+      response = new Promise((resolve) => { releaseInterrupted = resolve; });
+      const started = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/ask");
+      const interrupted = nextAsk();
+      await buttons.first().click();
+      await started;
+      await page.getByRole("button", { name: "Open the builder" }).click();
+      releaseInterrupted({ action: "answer", status: "supported", answer: "Stale answer", summary: {}, rows: [] });
+      await interrupted;
+      await page.locator("#query-builder-modal .builder-modal__close").click();
+      await page.waitForFunction(() => !document.querySelector("#example-strip button")?.disabled);
+      assert.notEqual(await page.locator("#answer-headline").textContent(), "Stale answer", "Interrupted results must not overwrite the builder");
+
+      response = { action: "clarify", clarification: "Which player?", missing: ["entity"], continuation: "abandoned-builder-token" };
+      const clarification = nextAsk();
+      await buttons.first().click();
+      await clarification;
+      await page.getByLabel("Your answer to the follow-up").waitFor();
+      await page.getByRole("button", { name: "Open the builder" }).click();
+      await page.locator("#query-builder-modal .builder-modal__close").click();
+      assert.equal(await page.getByLabel("Your answer to the follow-up").count(), 0, "Starting a builder abandons the old clarification");
+      response = { action: "answer", status: "supported", answer: "Answer ready", summary: { match_count: 1 }, rows: [] };
+      const fresh = nextAsk();
+      await buttons.first().click();
+      await fresh;
+      assert.equal(requests.at(-1).clarification_used, false);
+      assert.equal(requests.at(-1).continuation, undefined, "An abandoned continuation must not be reused");
+      await page.waitForFunction(() => !document.querySelector("#example-strip button")?.disabled);
+    }
     let release;
     response = new Promise((resolve) => { release = resolve; });
     const requestStarted = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/ask");
@@ -127,6 +164,7 @@ try {
     const original = "How many times did Example reach 10 gains?";
     await ask(original);
     const guidance = page.locator(domain === "domestic" ? "#error-banner-actions" : "#results-content");
+    await guidance.getByText(/Jane Smith/).waitFor();
     assert.match(await guidance.innerText(), /Jane Smith/);
     assert.match(await guidance.innerText(), /Jo Smith/);
     assert.equal(await guidance.locator("img").count(), 0);
