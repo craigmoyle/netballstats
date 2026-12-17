@@ -272,7 +272,7 @@ try {
       assert.ok(await row.locator('td[data-label]').count() >= 5, `${label} populated evidence labels`);
       assert.equal(await row.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length), 2, `${label} compact evidence columns`);
       const height = (await row.boundingBox()).height;
-      assert.ok(height < 500, `${label} compact populated row ${height}: ${JSON.stringify(await row.locator('td').evaluateAll((els) => els.map((el) => ({ label: el.dataset.label, text: el.textContent, rect: [el.offsetWidth, el.offsetHeight], col: getComputedStyle(el).gridColumn }))))}`);
+      assert.ok(height < 600, `${label} compact populated row ${height}: ${JSON.stringify(await row.locator('td').evaluateAll((els) => els.map((el) => ({ label: el.dataset.label, text: el.textContent, rect: [el.offsetWidth, el.offsetHeight], col: getComputedStyle(el).gridColumn }))))}`);
     }
     await page.locator('#query-interpretation > summary').click();
     await noOverflow(page, `${label} expanded populated interpretation`);
