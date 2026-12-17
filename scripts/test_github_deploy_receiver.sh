@@ -97,7 +97,7 @@ if [[ \$1 == check ]]; then env_file=\$NETBALL_STATS_ENV_FILE; else env_file='$T
 env_mode=\$(stat -c '%a' "\$env_file" 2>/dev/null || stat -f '%Lp' "\$env_file")
 [[ \$env_mode == 600 ]]
 [[ \$NETBALL_STATS_DEPLOY_COMMIT =~ ^[0-9a-f]{40}\$ ]]
-[[ \$(<"\$(dirname "\$0")/../../../marker") == trusted ]]
+[[ \$(<"\$(dirname "\$0")/../../marker") == trusted ]]
 printf 'trusted %s %s\n' "\$1" "\$NETBALL_STATS_DEPLOY_COMMIT" >> '$LOG'
 EOF
 chmod +x "$TMP/remote/deploy/vps/deploy.sh"

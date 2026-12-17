@@ -322,7 +322,10 @@ try {
         const scrollable = await inspectChart(page, chart, /^1 ranked entries shown\. Highest is Archive player with 12\.$/);
         if (width <= 390) assert.equal(scrollable, true);
         if (scrollable) await keyboardScroll(page, chart, toggle);
-        await inspectChart(page, `#${prefix}player-trend-chart`, /1 series shown from 2024 to 2025\. Latest values: Archive player 14 in 2025\./);
+        const playerTrendSummary = prefix === 'int-'
+          ? /1 series shown from 2024 to 2025\. Latest values: Archive player · Club 14 in 2025\./
+          : /1 series shown from 2024 to 2025\. Latest values: Archive player 14 in 2025\./;
+        await inspectChart(page, `#${prefix}player-trend-chart`, playerTrendSummary);
         await page.locator('#theme-toggle').click();
         const afterTheme = await inspectChart(page, chart, /Highest is Archive player with 12/);
         if (afterTheme) await keyboardScroll(page, chart, toggle);
