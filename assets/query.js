@@ -644,7 +644,8 @@ function updateQuestionComposerState(value = "") {
   const hasPlaceholders = containsTemplatePlaceholders(value);
 
   if (elements.questionCharacterCount) {
-    elements.questionCharacterCount.textContent = `${value.length} / 220 characters`;
+    const maxLength = elements.questionInput?.maxLength || 500;
+    elements.questionCharacterCount.textContent = `${value.length} / ${maxLength} characters`;
   }
 
   elements.clearQuestion.disabled = trimmed.length === 0 && !pendingClarification;

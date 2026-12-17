@@ -232,6 +232,10 @@ try {
       assert.equal(await page.locator('.page-nav__link[href="/international/query/"]').getAttribute("aria-current"), "page");
       assert.equal(await page.locator('.page-nav__mode-link--active').innerText(), "International");
       assert.equal(await page.locator('.page-nav__mode-link').first().getAttribute("href"), "/query/");
+      await page.evaluate(() => localStorage.setItem("ns-site-mode", "international"));
+      await page.goto(`${origin}/ideas/`);
+      assert.equal(await page.evaluate(() => localStorage.getItem("ns-site-mode")), "international", `${label} ideas preserves stored mode`);
+      await page.goto(`${origin}/international/query/`);
       await page.goto(`${origin}/changelog/`);
       for (const [mode, prefix] of [["International", "/international"], ["Super Netball", ""], ["International", "/international"], ["Super Netball", ""]]) {
         await page.locator(".page-nav__mode-link").getByText(mode, { exact: true }).click();

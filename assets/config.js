@@ -1053,7 +1053,7 @@
 
     if (currentRoute === "/changelog/") {
       activeMode = readStoredSiteMode() || routeMode;
-    } else {
+    } else if (currentRoute !== "/ideas/") {
       persistSiteMode(routeMode);
     }
 
