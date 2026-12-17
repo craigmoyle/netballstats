@@ -866,7 +866,8 @@
     { href: "/international/players/", label: "Players" },
     { href: "/international/query/", label: "Ask the stats" },
     { href: "/international/compare/", label: "Compare" },
-    { href: "/changelog/", label: "Changelog" }
+    { href: "/changelog/", label: "Changelog" },
+    { href: "/ideas/", label: "Ideas" }
   ]);
 
   function getSiteMode(pathname = window.location.pathname) {

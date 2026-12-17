@@ -103,6 +103,10 @@ try {
         assert.ok(await nojsChangelog.evaluate((el) => document.activeElement === el), `${label} no-JS changelog Tab order`);
         await reachableInViewport(nojsChangelog, `${label} no-JS changelog`);
         await nojs.keyboard.press('Tab');
+        const nojsIdeas = nojs.locator('.page-nav__link[href="/ideas/"]');
+        assert.ok(await nojsIdeas.evaluate((el) => document.activeElement === el), `${label} no-JS ideas Tab order`);
+        await reachableInViewport(nojsIdeas, `${label} no-JS ideas`);
+        await nojs.keyboard.press('Tab');
         assert.ok(await nojs.locator('#theme-toggle').evaluate((el) => document.activeElement === el), `${label} no-JS theme Tab order`);
       }
       await nojs.close();
@@ -129,7 +133,12 @@ try {
           assert.ok(await changelog.evaluate((el) => document.activeElement === el), `${label} ${theme} changelog Tab order`);
           await reachableInViewport(changelog, `${label} ${theme} changelog`);
           await page.keyboard.press('Tab');
+          const ideas = page.locator('.page-nav__link[href="/ideas/"]');
+          assert.ok(await ideas.evaluate((el) => document.activeElement === el), `${label} ${theme} ideas Tab order`);
+          await reachableInViewport(ideas, `${label} ${theme} ideas`);
+          await page.keyboard.press('Tab');
           assert.ok(await page.locator('#theme-toggle').evaluate((el) => document.activeElement === el), `${label} ${theme} theme Tab order`);
+          await page.keyboard.press('Shift+Tab');
           await page.keyboard.press('Shift+Tab');
           await page.keyboard.press('Shift+Tab');
           await page.keyboard.press('Escape');
@@ -228,7 +237,7 @@ try {
         await page.locator(".page-nav__mode-link").getByText(mode, { exact: true }).click();
         assert.equal(await page.locator(".page-nav__mode-link--active").innerText(), mode, `${label} changelog active mode`);
         assert.equal(await page.locator(".page-nav__mode-link--active").getAttribute("aria-current"), "true");
-        for (const href of [`${prefix}/`, `${prefix}/players/`, `${prefix}/query/`, `${prefix}/compare/`]) {
+        for (const href of [`${prefix}/`, `${prefix}/players/`, `${prefix}/query/`, `${prefix}/compare/`, "/changelog/", "/ideas/"]) {
           assert.ok(await page.locator(`.page-nav__link[href="${href}"]:visible`).count(), `${label} changelog ${mode} ${href}`);
         }
       }
