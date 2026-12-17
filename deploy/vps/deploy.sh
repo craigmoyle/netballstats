@@ -1,6 +1,42 @@
 #!/usr/bin/env bash
 # Deploy an immutable Stats release with health checks and best-effort rollback.
 set -Eeuo pipefail
+umask 077
+
+[[ $(id -u) -eq 0 ]] || { echo 'Deploy must run as root.' >&2; exit 1; }
+LOCK=/run/netball-stats-deploy.lock
+for dir in / /run; do
+  [[ -d $dir && ! -L $dir ]] || { echo 'Unsafe deploy lock directory.' >&2; exit 1; }
+  read -r owner permissions < <(stat -c '%u %a' "$dir")
+  [[ $owner == 0 && $permissions =~ ^[0-7]+$ ]] && (( (8#$permissions & 022) == 0 )) || {
+    echo 'Unsafe deploy lock directory.' >&2; exit 1;
+  }
+done
+[[ ! -L $LOCK && ( ! -e $LOCK || -f $LOCK ) ]] || { echo 'Unsafe deploy lock.' >&2; exit 1; }
+if [[ -z ${NETBALL_STATS_DEPLOY_LOCK_FD:-} ]]; then
+  exec 9>>"$LOCK"
+else
+  [[ $NETBALL_STATS_DEPLOY_LOCK_FD == 9 ]] || { echo 'Invalid inherited deploy lock.' >&2; exit 1; }
+fi
+[[ -f $LOCK && ! -L $LOCK ]] || { echo 'Unsafe deploy lock.' >&2; exit 1; }
+read -r lock_id owner permissions links < <(stat -c '%d:%i %u %a %h' "$LOCK")
+[[ $owner == 0 && $permissions == 600 && $links == 1 && $lock_id == "$(stat -Lc '%d:%i' /proc/$$/fd/9)" ]] || {
+  echo 'Unsafe deploy lock.' >&2; exit 1;
+}
+if [[ -n ${NETBALL_STATS_DEPLOY_LOCK_FD:-} ]]; then
+  # A separate open must conflict, then the inherited open must own the lock.
+  exec 8>>"$LOCK"
+  if flock -n -E 42 8; then
+    echo 'Inherited deploy lock is not held.' >&2; exit 1
+  else
+    status=$?
+    [[ $status == 42 ]] || { echo 'Could not verify deploy lock.' >&2; exit 1; }
+  fi
+  exec 8>&-
+  flock -n 9 || { echo 'Invalid inherited deploy lock.' >&2; exit 1; }
+else
+  flock -w 120 9 || { echo 'Timed out acquiring deploy lock.' >&2; exit 1; }
+fi
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 MODE=${1:-deploy}
@@ -51,7 +87,7 @@ compose_default() {
 
 container_health() {
   local container_id=$1 state
-  state=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container_id") || return 1
+  state=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' "$container_id") || return 1
   printf '%s\n' "$state"
 }
 
@@ -65,8 +101,8 @@ wait_healthy() {
     else
       state=$(container_health "$container_id") || state=unknown
       echo "Waiting for $service: $state" >&2
-      [[ $state == healthy || $state == running ]] && return 0
-      [[ $state == dead || $state == exited ]] && return 1
+      [[ $state == healthy ]] && return 0
+      [[ $state == dead || $state == exited || $state == no-healthcheck ]] && return 1
     fi
     if ((SECONDS >= deadline)); then
       echo "$service did not become healthy within ${HEALTH_TIMEOUT_SECONDS}s" >&2
@@ -77,11 +113,16 @@ wait_healthy() {
 }
 
 rollback_units() {
-  local unit_path backup_path
+  local unit_path backup_path target
   for unit_path in "$SYSTEMD_DIR"/netball-stats-*; do
-    [[ -e $unit_path ]] || continue
+    [[ -e $unit_path || -L $unit_path ]] || continue
     backup_path="$UNIT_BACKUP/$(basename "$unit_path")"
-    if [[ -e $backup_path ]]; then
+    if [[ -f "$backup_path.link" ]]; then
+      target=$(<"$backup_path.link")
+      rm -f "$unit_path"
+      ln -s "$target" "$unit_path" || return 1
+    elif [[ -e $backup_path ]]; then
+      rm -f "$unit_path"
       install -m 0644 "$backup_path" "$unit_path" || return 1
     elif [[ -e "$backup_path.missing" ]]; then
       rm -f "$unit_path"
@@ -90,31 +131,70 @@ rollback_units() {
   systemctl daemon-reload
 }
 
+scope_preflight() {
+  docker image inspect "$API_ALIAS" >/dev/null 2>&1 || return 1
+  compose_default --profile jobs run --rm --no-deps -T \
+    --workdir /scope-source --entrypoint Rscript \
+    --volume "$REPO_ROOT:/scope-source:ro" stats-full-refresh \
+    --vanilla scripts/check_international_scope.R --database >/dev/null 2>&1
+}
+
+scope_compatible_image() {
+  local image=$1 mode=${2:-candidate} label
+  label=$(docker image inspect --format '{{ index .Config.Labels "org.statsball.international-scope" }}' "$image" 2>/dev/null) || return 1
+  [[ $label == senior-womens-national-v1 ]] || return 1
+  if [[ $mode == previous ]]; then
+    docker run --rm --network none --workdir /scope-source --entrypoint Rscript \
+      --mount "type=bind,src=$REPO_ROOT,dst=/scope-source,readonly" "$image" \
+      --vanilla scripts/check_international_scope.R --compare-policy >/dev/null 2>&1
+  else
+    docker run --rm --network none --workdir /scope-source --entrypoint Rscript \
+      --mount "type=bind,src=$REPO_ROOT,dst=/scope-source,readonly" "$image" \
+      --vanilla scripts/check_international_scope.R --compare-image >/dev/null 2>&1
+  fi
+}
+
+api_ready() {
+  local api_image=$1 web_image=$2
+  compose_with_images "$api_image" "$web_image" exec -T stats-api \
+    Rscript --vanilla -e "stopifnot(httr::status_code(httr::GET('http://127.0.0.1:8000/ready', httr::timeout(5))) == 200L)" >/dev/null 2>&1
+}
+
+stop_services() {
+  compose_with_images "$RELEASE_API_IMAGE" "$RELEASE_WEB_IMAGE" stop stats-web stats-api || {
+    echo 'CRITICAL: could not stop both Stats services; immediate manual intervention required.' >&2
+    return 1
+  }
+}
+
 rollback_release() {
   local failed=0
-  if [[ -z $PREVIOUS_API_IMAGE || -z $PREVIOUS_WEB_IMAGE ]]; then
-    echo "Rollback failed: no complete previous release was running." >&2
-    return 1
-  fi
-
-  echo "Rolling back Stats to the previous image IDs..." >&2
   if [[ $UNITS_INSTALL_STARTED -eq 1 && -n $UNIT_BACKUP ]]; then
-    rollback_units || failed=1
+    rollback_units || { echo 'Could not restore systemd units; manual recovery required.' >&2; failed=1; }
   fi
-  if [[ $ALIASES_PROMOTION_STARTED -eq 1 ]]; then
-    docker image tag "$PREVIOUS_API_IMAGE" "$API_ALIAS" || failed=1
-    docker image tag "$PREVIOUS_WEB_IMAGE" "$WEB_ALIAS" || failed=1
-  fi
-  compose_with_images "$PREVIOUS_API_IMAGE" "$PREVIOUS_WEB_IMAGE" \
-    up -d --no-deps --force-recreate stats-api stats-web || failed=1
-  wait_healthy stats-api "$PREVIOUS_API_IMAGE" "$PREVIOUS_WEB_IMAGE" || failed=1
-  wait_healthy stats-web "$PREVIOUS_API_IMAGE" "$PREVIOUS_WEB_IMAGE" || failed=1
-
-  if ((failed)); then
-    echo "Rollback failed: the VPS needs operator inspection before another deploy." >&2
+  # Recheck the database and never start an incompatible previous image.
+  if [[ -z $PREVIOUS_API_IMAGE || -z $PREVIOUS_WEB_IMAGE ]] ||
+    ! scope_preflight || ! scope_compatible_image "$PREVIOUS_API_IMAGE" previous; then
+    echo 'Rollback refused: previous release is unavailable or scope-policy-incompatible; stopping services for manual recovery.' >&2
+    stop_services || true
     return 1
   fi
-  echo "Rollback completed." >&2
+
+  echo 'Rolling back Stats to the previous image IDs...' >&2
+  if ! compose_with_images "$PREVIOUS_API_IMAGE" "$PREVIOUS_WEB_IMAGE" stop stats-web ||
+    ! compose_with_images "$PREVIOUS_API_IMAGE" "$PREVIOUS_WEB_IMAGE" up -d --no-deps --force-recreate stats-api ||
+    ! wait_healthy stats-api "$PREVIOUS_API_IMAGE" "$PREVIOUS_WEB_IMAGE" ||
+    ! api_ready "$PREVIOUS_API_IMAGE" "$PREVIOUS_WEB_IMAGE" ||
+    ! compose_with_images "$PREVIOUS_API_IMAGE" "$PREVIOUS_WEB_IMAGE" up -d --no-deps --force-recreate stats-web ||
+    ! wait_healthy stats-web "$PREVIOUS_API_IMAGE" "$PREVIOUS_WEB_IMAGE" ||
+    { [[ $ALIASES_PROMOTION_STARTED -eq 1 ]] &&
+      ! { docker image tag "$PREVIOUS_API_IMAGE" "$API_ALIAS" && docker image tag "$PREVIOUS_WEB_IMAGE" "$WEB_ALIAS"; }; } ||
+    ((failed)); then
+    echo 'Rollback failed: stopping services for manual recovery.' >&2
+    stop_services || true
+    return 1
+  fi
+  echo 'Rollback completed.' >&2
 }
 
 on_exit() {
@@ -159,13 +239,19 @@ for network in netball_edge netball_stats_proxy netball_stats_db netball_stats_e
 done
 compose_default config -q
 
+# The owner-only policy state and classifications must match the staged source.
+# Mount that source explicitly: receiver check mode runs from a temporary bundle.
+if ! scope_preflight; then
+  die 'international scope preflight failed; policy state or classifications unavailable or mismatched'
+fi
+
 CURRENT_API_CONTAINER=$(compose_default ps -q stats-api)
 CURRENT_WEB_CONTAINER=$(compose_default ps -q stats-web)
 if [[ -n $CURRENT_API_CONTAINER || -n $CURRENT_WEB_CONTAINER ]]; then
   [[ -n $CURRENT_API_CONTAINER && -n $CURRENT_WEB_CONTAINER ]] || die 'only one Stats service is currently running; repair it before deploy'
   for container_id in "$CURRENT_API_CONTAINER" "$CURRENT_WEB_CONTAINER"; do
     state=$(container_health "$container_id")
-    [[ $state == healthy || $state == running ]] || die "current Stats container is not healthy: $container_id ($state)"
+    [[ $state == healthy ]] || die "current Stats container is not healthy: $container_id ($state)"
   done
   PREVIOUS_API_IMAGE=$(docker inspect --format '{{.Image}}' "$CURRENT_API_CONTAINER")
   PREVIOUS_WEB_IMAGE=$(docker inspect --format '{{.Image}}' "$CURRENT_WEB_CONTAINER")
@@ -185,11 +271,16 @@ RELEASE_WEB_IMAGE="netball-stats-web:$RELEASE_ID"
 
 echo "Building immutable release $RELEASE_ID..."
 compose_with_images "$RELEASE_API_IMAGE" "$RELEASE_WEB_IMAGE" build stats-api stats-web
+scope_compatible_image "$RELEASE_API_IMAGE" || die 'built stats-api image has an incompatible international scope or runtime'
+scope_preflight || die 'international scope changed or became unavailable during build'
 
 MUTATION_STARTED=1
+# The old web container must not route to the new API before /ready succeeds.
+compose_with_images "$RELEASE_API_IMAGE" "$RELEASE_WEB_IMAGE" stop stats-web
 compose_with_images "$RELEASE_API_IMAGE" "$RELEASE_WEB_IMAGE" \
   up -d --no-deps --force-recreate stats-api
 wait_healthy stats-api "$RELEASE_API_IMAGE" "$RELEASE_WEB_IMAGE" || die 'new stats-api release failed its health check'
+api_ready "$RELEASE_API_IMAGE" "$RELEASE_WEB_IMAGE" || die 'new stats-api release failed its readiness check'
 compose_with_images "$RELEASE_API_IMAGE" "$RELEASE_WEB_IMAGE" \
   up -d --no-deps --force-recreate stats-web
 wait_healthy stats-web "$RELEASE_API_IMAGE" "$RELEASE_WEB_IMAGE" || die 'new stats-web release failed its health check'
@@ -203,14 +294,23 @@ UNIT_BACKUP=$(mktemp -d)
 for unit_source in "$SCRIPT_DIR"/systemd/netball-stats-*; do
   unit_name=$(basename "$unit_source")
   unit_target="$SYSTEMD_DIR/$unit_name"
-  if [[ -e $unit_target ]]; then
+  if [[ -L $unit_target ]]; then
+    readlink "$unit_target" > "$UNIT_BACKUP/$unit_name.link"
+  elif [[ -e $unit_target ]]; then
     cp "$unit_target" "$UNIT_BACKUP/$unit_name"
   else
     touch "$UNIT_BACKUP/$unit_name.missing"
   fi
 done
 UNITS_INSTALL_STARTED=1
-install -m 0644 "$SCRIPT_DIR"/systemd/netball-stats-* "$SYSTEMD_DIR/"
+for unit_source in "$SCRIPT_DIR"/systemd/netball-stats-*; do
+  unit_name=$(basename "$unit_source")
+  unit_target="$SYSTEMD_DIR/$unit_name"
+  if [[ -L $unit_target ]]; then
+    continue
+  fi
+  install -m 0644 "$unit_source" "$unit_target"
+done
 systemctl daemon-reload
 UNITS_INSTALL_STARTED=0
 rm -rf "$UNIT_BACKUP"

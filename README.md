@@ -34,7 +34,7 @@ International data is sourced from Champion Data via the `netballR` package and 
 - `/api/international/matches` - Match listings
 - `/api/ask` - Shared local interpreter for domestic and international questions, with server-validated typed drafts for match records, player thresholds and combinations, selected leaderboards, team wins, domestic season trends and comparisons, and international team intercept trends and score comparisons. It returns an archive-backed answer, clarification, builder handoff, or unsupported result. Single-use continuations enforce a maximum of three read-only SQL statements across clarification and builder follow-up.
 - `/api/query` - Legacy structured query-builder endpoint
-- `/api/international/query` - Legacy international query endpoint
+- `/api/international/query` - Legacy international query endpoint (POST JSON body only)
 
 ### Database Refresh
 

@@ -32,7 +32,9 @@ main <- function() {
     "CREATE TABLE team_match_stats (squad_id integer, match_id integer, season integer, round_number integer, squad_name text, stat text, match_value numeric);",
     "CREATE TABLE international_players (LIKE players);",
     "CREATE TABLE international_teams (LIKE teams);",
-    "CREATE TABLE international_matches (match_id integer, season integer, round_number integer, game_number integer, competition_name text, match_type text, match_status text, home_squad_id integer, home_squad_name text, away_squad_id integer, away_squad_name text, home_score integer, away_score integer, local_start_time timestamptz, utc_start_time timestamptz);",
+    "CREATE TABLE international_matches (match_id integer, season integer, round_number integer, game_number integer, competition_name text, match_type text, match_status text, home_squad_id integer, home_squad_name text, away_squad_id integer, away_squad_name text, home_score integer, away_score integer, local_start_time timestamptz, utc_start_time timestamptz, application_source text DEFAULT 'fixture');",
+    "CREATE TABLE public_senior_womens_national_sides (application_source text, squad_id integer, squad_name text, nation text, canonical_id integer, display_name text);",
+    "INSERT INTO public_senior_womens_national_sides VALUES ('fixture',901,'Australian Diamonds','Australia',901,'Australian Diamonds'),('fixture',902,'New Zealand','New Zealand',902,'New Zealand'),('fixture',903,'England','England',903,'England');",
     "CREATE TABLE international_player_match_stats (LIKE player_match_stats);",
     "CREATE TABLE international_player_match_participation (player_id integer NOT NULL, match_id integer NOT NULL, squad_id integer NOT NULL, season integer NOT NULL, starting_position_code varchar(5), current_position_code varchar(5), quarters_played integer, minutes_played numeric, created_at timestamp DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (player_id, match_id));",
     "INSERT INTO players VALUES (1, 'Alex Archer', 'Alex Archer', 'A. Archer'), (2, 'Tahlia Turner', 'Tahlia Turner', 'T. Turner'), (3, 'Taylor James', 'Taylor James', 'T. James'), (4, 'Taylor James', 'Taylor James', 'T. James'), (5, 'Riley Hart', 'Riley Hart', 'R. Hart');",
@@ -42,7 +44,7 @@ main <- function() {
     "INSERT INTO player_match_stats VALUES (1, 5001, 2025, 1, 101, 'Harbour Hawks', 'intercepts', 9), (1, 5002, 2024, 1, 101, 'Harbour Hawks', 'intercepts', 5), (2, 5001, 2025, 1, 202, 'Desert Sparks', 'intercepts', 5), (2, 5002, 2024, 1, 202, 'Desert Sparks', 'intercepts', 6), (1, 5001, 2025, 1, 101, 'Harbour Hawks', 'netPoints', 110), (1, 5002, 2024, 1, 101, 'Harbour Hawks', 'netPoints', 105), (2, 5001, 2025, 1, 202, 'Desert Sparks', 'netPoints', 90), (1, 5001, 2025, 1, 101, 'Harbour Hawks', 'points', 31), (1, 5001, 2025, 1, 101, 'Harbour Hawks', 'goals', 28), (1, 5001, 2025, 1, 101, 'Harbour Hawks', 'goal1', 25), (1, 5001, 2025, 1, 101, 'Harbour Hawks', 'goal2', 3), (1, 5002, 2024, 1, 101, 'Harbour Hawks', 'points', 30), (2, 5001, 2025, 1, 202, 'Desert Sparks', 'points', 27), (2, 5002, 2024, 1, 202, 'Desert Sparks', 'points', 26);",
     "INSERT INTO player_match_participation VALUES (1, 5001, 2025, 1, 101, 'Harbour Hawks'), (1, 5002, 2024, 1, 101, 'Harbour Hawks'), (2, 5001, 2025, 1, 202, 'Desert Sparks'), (2, 5002, 2024, 1, 202, 'Desert Sparks');",
     "INSERT INTO international_players VALUES (9010, 'Liz Watson', 'Liz Watson', 'L. Watson'), (9012, 'Mia Reserve', 'Mia Reserve', 'M. Reserve'), (9013, 'Nina Unknown', 'Nina Unknown', 'N. Unknown');",
-    "INSERT INTO international_teams VALUES (901, 'Australian Diamonds', 'AUS', 'Diamonds'), (902, 'New Zealand', 'NZL', 'Silver Ferns'), (903, 'England', 'ENG', 'Vitality Roses');",
+    "INSERT INTO international_teams VALUES (901, 'Australian Diamonds', 'SCH', 'Australian Schoolgirls'), (902, 'New Zealand', 'NZL', 'Silver Ferns'), (903, 'England', 'ENG', 'Vitality Roses');",
     "INSERT INTO international_matches VALUES (8801, 2022, 1, 1, 'Constellation Cup', 'international', 'complete', 901, 'Australian Diamonds', 902, 'New Zealand', 65, 60, '2022-10-12', '2022-10-12'), (8802, 2023, 1, 1, 'Netball World Cup', 'international', 'complete', 901, 'Australian Diamonds', 903, 'England', 70, 65, '2023-08-05', '2023-08-05'), (8803, 2024, 1, 1, 'Constellation Cup', 'international', 'complete', 901, 'Australian Diamonds', 902, 'New Zealand', 72, 69, '2024-10-12', '2024-10-12');",
     "INSERT INTO international_player_match_stats VALUES (9010, 8801, 2022, 1, 901, 'Australian Diamonds', 'netPoints', 99), (9010, 8802, 2023, 1, 901, 'Australian Diamonds', 'netPoints', 101), (9010, 8803, 2024, 1, 901, 'Australian Diamonds', 'netPoints', 110);",
     "INSERT INTO international_player_match_participation (player_id, match_id, squad_id, season, quarters_played, minutes_played) VALUES (9010, 8801, 901, 2022, NULL, 60), (9010, 8802, 901, 2023, 4, NULL), (9010, 8803, 901, 2024, 4, 60);",
@@ -79,17 +81,43 @@ main <- function() {
     "UPDATE international_player_match_participation SET minutes_played=1 WHERE player_id=9010 AND match_id=8814;",
     "INSERT INTO international_player_match_participation (player_id,match_id,squad_id,season,quarters_played,minutes_played) VALUES (9010,8812,901,2023,4,60);"))
 
+  fixture(c(
+    "INSERT INTO international_teams VALUES (904, 'Schoolgirls', 'SCH', 'Schoolgirls');",
+    "INSERT INTO international_players VALUES (9099, 'School Player', 'School Player', 'S. Player');",
+    "INSERT INTO international_matches VALUES (8891, 2031, 1, 1, 'School Cup', 'international', 'complete', 901, 'Australian Schoolgirls', 902, 'New Zealand', 999, 1, '2031-01-01', '2031-01-01', 'fixture', 'playerStats');",
+    "INSERT INTO international_matches VALUES (8892, 2032, 1, 1, 'School Cup', 'international', 'complete', 901, 'Australian Diamonds', 904, 'Schoolgirls', 999, 1, '2032-01-01', '2032-01-01', 'fixture', 'playerStats');",
+    "INSERT INTO international_player_match_participation (player_id,match_id,squad_id,season,quarters_played,minutes_played) VALUES (9099,8891,901,2031,4,60), (9010,8892,901,2032,4,60);",
+    "INSERT INTO international_player_match_stats VALUES (9099,8891,2031,1,901,'Australian Schoolgirls','netPoints',9999), (9010,8892,2032,1,901,'Australian Diamonds','schoolOnly',9999);"))
   DBI::dbExecute(test_conn, paste(
     "INSERT INTO international_player_match_stats VALUES",
     "(9010, 8812, 2023, 2, 901, 'Australian Diamonds', 'unverifiedOnly', 999),",
     "(9010, 8802, 2023, 1, 901, 'Australian Diamonds', 'verifiedZero', 0),",
+    "(9012, 8810, 2023, 2, 901, 'Australian Diamonds', 'reserveOnly', 999),",
     "(9010, 8802, 2023, 1, 901, 'Australian Diamonds', 'centrePassToGoalPerc', 20)"
   ))
   trusted_catalog <- load_ask_stats_catalog(test_conn, "international")
-  stopifnot("verifiedZero" %in% trusted_catalog$player_stats,
+  australia_aliases <- trusted_catalog$teams$aliases[[which(trusted_catalog$teams$id == 901L)]]
+  stopifnot(all(c("Diamonds", "AUS") %in% australia_aliases),
+            !any(c("Australian Schoolgirls", "SCH") %in% australia_aliases),
+            "verifiedZero" %in% trusted_catalog$player_stats,
             !"unverifiedOnly" %in% trusted_catalog$player_stats,
-            !"centrePassToGoalPerc" %in% trusted_catalog$player_stats)
-  DBI::dbExecute(test_conn, "DELETE FROM international_player_match_stats WHERE stat IN ('unverifiedOnly', 'verifiedZero', 'centrePassToGoalPerc')")
+            !"centrePassToGoalPerc" %in% trusted_catalog$player_stats,
+            !"schoolOnly" %in% trusted_catalog$player_stats, !"reserveOnly" %in% trusted_catalog$player_stats,
+            !9099L %in% trusted_catalog$players$id, !904L %in% trusted_catalog$teams$id,
+            !any(c(2031L, 2032L) %in% trusted_catalog$seasons), !"School Cup" %in% trusted_catalog$competitions)
+  school_plan <- list(entity = list(type = "player", id = 9099L, name = "School Player"),
+    measure = "netPoints", ranking = "highest", seasons = integer(), comparator = ">=", threshold = 0)
+  stopifnot(nrow(ask_stats_player_match_record_rows(test_conn, "international", school_plan)) == 0L,
+            ask_stats_threshold_match_rows(test_conn, "international", school_plan)$match_count[[1]] == 0L)
+  school_plan$entity <- list(type = "player", id = 9010L, name = "Liz Watson")
+  school_plan$measure <- "schoolOnly"; school_plan$seasons <- 2032L
+  stopifnot(nrow(ask_stats_player_match_record_rows(test_conn, "international", school_plan)) == 0L)
+  school_score <- list(entity = list(type = "team", id = 901L, name = "Australian Diamonds"),
+    opponent = list(type = "team", id = 902L, name = "New Zealand"), seasons = 2031L,
+    shape = "team_wins", measure = "wins", ranking = "highest")
+  stopifnot(nrow(ask_stats_match_score_rows(test_conn, "international", school_score)) == 0L,
+    ask_stats_team_count_rows(test_conn, "international", school_score)$recorded_match_count == 0L)
+  DBI::dbExecute(test_conn, "DELETE FROM international_player_match_stats WHERE stat IN ('unverifiedOnly', 'verifiedZero', 'reserveOnly', 'centrePassToGoalPerc')")
   .ask_stats_cache$entries <- list()
 
   statements <- 0L
@@ -171,15 +199,43 @@ main <- function() {
     response <- ask(list(postBody = body), res)
     list(response = response, sql = tail(sql_trace, length(sql_trace) - start))
   }
+  # Public match labels must come from the scoped fixture, not a stale stat row.
+  DBI::dbBegin(test_conn)
+  DBI::dbExecute(test_conn, "UPDATE international_player_match_stats SET squad_name = 'School Club' WHERE player_id = 9010")
+  label_questions <- c("What was Liz Watson's highest netPoints in a match?",
+                       "How many times did Liz Watson record more than 100 netPoints in a game?")
+  for (i in seq_along(label_questions)) {
+    out <- run(label_questions[[i]], "international")
+    if (!identical(as.character(out$response$action), "answer")) stop("Fixture label question failed: ", i, call. = FALSE)
+    stopifnot(
+              nrow(out$execution$rows) > 0L,
+              all(out$execution$rows$team_name == "Australian Diamonds"),
+              out$statements <= 2L)
+  }
+  DBI::dbRollback(test_conn)
+
+  # A present but empty scope is unavailable, including for a warm catalogue.
+  DBI::dbBegin(test_conn)
+  DBI::dbExecute(test_conn, "DELETE FROM public_senior_womens_national_sides")
+  for (warm in c(TRUE, FALSE)) {
+    if (!warm) .ask_stats_cache$entries <- list()
+    res$status <- 200L
+    denied <- route_request("How many times did Australia beat New Zealand in 2022?", "international")
+    stopifnot(identical(res$status, 503L), !is.null(denied$response$error), length(denied$sql) == 1L)
+  }
+  DBI::dbRollback(test_conn)
+  .ask_stats_cache$entries <- list()
+
   for (ddl in c("ALTER TABLE international_player_match_participation DROP COLUMN minutes_played",
                 "DROP TABLE international_player_match_participation",
-                "ALTER TABLE international_matches DROP COLUMN player_stats_source")) {
+                "ALTER TABLE international_matches DROP COLUMN player_stats_source",
+                "DROP TABLE public_senior_womens_national_sides")) {
     DBI::dbBegin(test_conn)
     DBI::dbExecute(test_conn, ddl)
     .ask_stats_cache$entries <- list()
-    score <- route_request("How many times did Australia beat New Zealand in 2022?", "international")
-    stopifnot(score$response$action == "answer", score$response$summary$match_count == 1L,
-              length(score$sql) == 2L, score$response$query_budget$used == 2L)
+    res$status <- 200L
+    failed <- route_request("How many times did Australia beat New Zealand in 2022?", "international")
+    stopifnot(identical(res$status, 503L), !is.null(failed$response$error))
     DBI::dbRollback(test_conn)
     .ask_stats_cache$entries <- list()
   }
@@ -934,22 +990,16 @@ main <- function() {
     first$query_budget$used == 1L, second$query_budget$used == 2L,
     identical(unlist(second$scope$seasons), 2025L))
 
-  # With no provenance column even positive participation and old zero-filled rows are untrusted.
+  # The scoped player relation fails closed when its provenance column is unavailable.
   DBI::dbExecute(test_conn, "ALTER TABLE international_matches DROP COLUMN player_stats_source")
+  .ask_stats_cache$entries <- list()
   for (question in c("What was Liz Watson's highest netPoints in a match?",
-    "How many times did Liz Watson record exactly 0 netPoints in a game?")) {
+    "How many times did Liz Watson record exactly 0 netPoints in a game?",
+    "What was the Diamonds' highest score in the Constellation Cup?")) {
+    res$status <- 200L
     out <- route_request(question, "international")
-    stopifnot(out$response$action == "answer", out$response$summary$match_count == 0L,
-      !length(out$response$rows), length(out$sql) == 2L, out$response$query_budget$used == 2L,
-      grepl("legacy.*exclud", out$response$scope$coverage, ignore.case = TRUE))
-    if (!is.null(out$response$summary$recorded_match_count)) stopifnot(out$response$summary$recorded_match_count == 0L)
+    stopifnot(identical(res$status, 503L), !is.null(out$response$error))
   }
-  fallback <- route_request("Which players had at least 0 net points in 2023 while wearing bibs?", "international")
-  stopifnot(fallback$response$action == "builder", length(fallback$sql) == 1L,
-    fallback$response$query_budget$used == 1L, !length(fallback$response$rows))
-  score <- route_request("What was the Diamonds' highest score in the Constellation Cup?", "international")
-  stopifnot(score$response$summary$match_count == 2L, length(score$sql) == 2L,
-    !grepl("legacy", score$response$scope$coverage, ignore.case = TRUE))
 
   # Removing the column must produce a safe handoff, not an empty-data answer or SQL error.
   DBI::dbExecute(test_conn, "ALTER TABLE matches DROP COLUMN match_status")

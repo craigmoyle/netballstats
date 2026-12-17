@@ -202,7 +202,7 @@
         : "Season totals for key stats.";
 
       elements.seasonStatsHead.replaceChildren();
-      for (const label of ["Season", "Clubs"]) {
+      for (const label of ["Season", config.groupLabel || "Clubs"]) {
         const cell = document.createElement("th");
         cell.scope = "col";
         cell.textContent = label;
@@ -234,7 +234,7 @@
         row.className = "season-table__row";
         row.append(
           createCell(`${season.season}`, "Season"),
-          createCell((season.squadNames || []).join(" / ") || "-", "Clubs"),
+          createCell((season.squadNames || []).join(" / ") || "-", config.groupLabel || "Clubs"),
           createCell(formatNumber(season.games), "Games")
         );
         for (const stat of stats) {

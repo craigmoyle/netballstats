@@ -99,7 +99,8 @@ INSERT INTO corpus_international_matches VALUES
   (19024,2024,'Constellation Cup',901,902,71,67),
   (19025,2025,'Constellation Cup',901,902,74,69),
   (19026,2026,'Constellation Cup',901,902,78,73);
-INSERT INTO international_matches
+INSERT INTO international_matches (match_id, season, round_number, game_number, competition_name, match_type, match_status,
+ home_squad_id, home_squad_name, away_squad_id, away_squad_name, home_score, away_score, local_start_time, utc_start_time)
 SELECT f.id, f.season, 1, 1, f.competition, 'international', 'complete',
  f.home, h.squad_name, f.away, a.squad_name, f.home_score, f.away_score,
  make_timestamptz(f.season, 8, 1, 9, 0, 0, 'UTC'), make_timestamptz(f.season, 8, 1, 9, 0, 0, 'UTC')

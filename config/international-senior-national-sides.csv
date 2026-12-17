@@ -1,0 +1,75 @@
+application_source,squad_id,squad_name,nation,canonical_id,display_name
+netball_aus,811,Australia,Australia,811,Australian Diamonds
+netball_aus,811,Australian Diamonds,Australia,811,Australian Diamonds
+netball_aus,811,Origin Diamonds,Australia,811,Australian Diamonds
+netball_aus,812,Vitality Roses,England,812,England
+netball_aus,813,New Zealand,New Zealand,813,New Zealand
+netball_aus,813,Silver Ferns,New Zealand,813,New Zealand
+netball_aus,815,Jamaica,Jamaica,815,Jamaica
+netball_aus,829,Samoa,Samoa,829,Samoa
+netball_aus,833,SPAR Proteas,South Africa,833,South Africa
+netball_aus,7608,Scotland,Scotland,7608,Scotland
+netball_aus,7609,Singapore,Singapore,7609,Singapore
+netball_aus,7611,Fiji,Fiji,7611,Fiji
+netball_aus,7613,Uganda She-Cranes,Uganda,7613,Uganda
+netball_aus,9426,Namibia,Namibia,9426,Namibia
+netball_aus,9767,Tonga,Tonga,9576,Tonga
+netball_aus,9896,Papua New Guinea,Papua New Guinea,9896,Papua New Guinea
+netball_nz,812,England,England,812,England
+netball_nz,812,Vitality Roses,England,812,England
+netball_nz,813,New Zealand,New Zealand,813,New Zealand
+netball_nz,813,Silver Ferns,New Zealand,813,New Zealand
+netball_nz,815,Jamaica,Jamaica,815,Jamaica
+netball_nz,832,Malawi,Malawi,832,Malawi
+netball_nz,833,SPAR Proteas,South Africa,833,South Africa
+netball_nz,7608,Scotland,Scotland,7608,Scotland
+netball_nz,7611,Fiji,Fiji,7611,Fiji
+netball_nz,7612,Wales,Wales,7612,Wales
+nwc2015,811,Australia,Australia,811,Australian Diamonds
+nwc2015,812,England,England,812,England
+nwc2015,813,New Zealand,New Zealand,813,New Zealand
+nwc2015,815,Jamaica,Jamaica,815,Jamaica
+nwc2015,829,Samoa,Samoa,829,Samoa
+nwc2015,832,Malawi,Malawi,832,Malawi
+nwc2015,833,South Africa,South Africa,833,South Africa
+nwc2015,7606,Barbados,Barbados,7606,Barbados
+nwc2015,7607,Trinidad & Tobago,Trinidad & Tobago,7607,Trinidad & Tobago
+nwc2015,7608,Scotland,Scotland,7608,Scotland
+nwc2015,7609,Singapore,Singapore,7609,Singapore
+nwc2015,7610,Sri Lanka,Sri Lanka,7610,Sri Lanka
+nwc2015,7611,Fiji,Fiji,7611,Fiji
+nwc2015,7612,Wales,Wales,7612,Wales
+nwc2015,7613,Uganda,Uganda,7613,Uganda
+nwc2015,7614,Zambia,Zambia,7614,Zambia
+nwc2019,8712,Samoa,Samoa,829,Samoa
+nwc2019,8713,Jamaica,Jamaica,815,Jamaica
+nwc2019,8714,Malawi,Malawi,832,Malawi
+nwc2019,8715,South Africa,South Africa,833,South Africa
+nwc2019,8716,Australia,Australia,811,Australian Diamonds
+nwc2019,8717,England,England,812,England
+nwc2019,8718,New Zealand,New Zealand,813,New Zealand
+nwc2019,8719,Northern Ireland,Northern Ireland,8719,Northern Ireland
+nwc2019,8720,Zimbabwe,Zimbabwe,8720,Zimbabwe
+nwc2019,8721,Barbados,Barbados,7606,Barbados
+nwc2019,8722,Trinidad & Tobago,Trinidad & Tobago,7607,Trinidad & Tobago
+nwc2019,8723,Scotland,Scotland,7608,Scotland
+nwc2019,8724,Singapore,Singapore,7609,Singapore
+nwc2019,8725,Sri Lanka,Sri Lanka,7610,Sri Lanka
+nwc2019,8726,Fiji,Fiji,7611,Fiji
+nwc2019,8727,Uganda,Uganda,7613,Uganda
+nwc2023,7612,Wales,Wales,7612,Wales
+nwc2023,8713,Jamaica,Jamaica,815,Jamaica
+nwc2023,8714,Malawi,Malawi,832,Malawi
+nwc2023,8715,South Africa,South Africa,833,South Africa
+nwc2023,8716,Australia,Australia,811,Australian Diamonds
+nwc2023,8717,England,England,812,England
+nwc2023,8718,New Zealand,New Zealand,813,New Zealand
+nwc2023,8720,Zimbabwe,Zimbabwe,8720,Zimbabwe
+nwc2023,8721,Barbados,Barbados,7606,Barbados
+nwc2023,8722,Trinidad & Tobago,Trinidad & Tobago,7607,Trinidad & Tobago
+nwc2023,8723,Scotland,Scotland,7608,Scotland
+nwc2023,8724,Singapore,Singapore,7609,Singapore
+nwc2023,8725,Sri Lanka,Sri Lanka,7610,Sri Lanka
+nwc2023,8726,Fiji,Fiji,7611,Fiji
+nwc2023,8727,Uganda,Uganda,7613,Uganda
+nwc2023,9576,Tonga,Tonga,9576,Tonga

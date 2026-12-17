@@ -1,5 +1,6 @@
 source(file.path(dirname(tail(Filter(Negate(is.null), lapply(sys.frames(), function(frame) frame$ofile)), 1L)[[1L]]), "ask_stats_continuation.R"), local = TRUE)
 source(file.path(dirname(tail(Filter(Negate(is.null), lapply(sys.frames(), function(frame) frame$ofile)), 1L)[[1L]]), "ask_stats_catalog_cache.R"), local = TRUE)
+source(file.path(dirname(tail(Filter(Negate(is.null), lapply(sys.frames(), function(frame) frame$ofile)), 1L)[[1L]]), "international_scope.R"), local = TRUE)
 
 ask_stats_clarification_text <- function(missing) {
   first <- as.character(missing[[1]] %||% "query_shape")
@@ -30,9 +31,6 @@ ask_stats_entity_catalog <- function(rows, kind) {
     names <- sort(unique(as.character(matched$entity_name)))
     name <- names[[1]]
     aliases <- unique(c(names, as.character(matched$alias[!is.na(matched$alias)])))
-    if (identical(kind, "team") && grepl("diamonds", name, ignore.case = TRUE)) {
-      aliases <- c(aliases, "Australia", "Diamonds")
-    }
     list(id = as.integer(id), name = name, aliases = aliases[nzchar(aliases)])
   })
   data.frame(
@@ -60,18 +58,22 @@ load_ask_stats_catalog <- function(conn, domain, context = NULL) {
   } else {
     # shortcut: international team stats are absent from this catalog; add them when all fixtures and deployments have the table.
     query <- paste(
-      "SELECT DISTINCT 'player' AS kind, player_id::text AS entity_id, canonical_name AS entity_name, player_name AS alias, NULL::integer AS season, NULL::text AS stat, NULL::text AS competition FROM international_players",
-      "UNION SELECT DISTINCT 'player', player_id::text, canonical_name, short_display_name, NULL::integer, NULL::text, NULL::text FROM international_players",
-      "UNION SELECT DISTINCT 'team', squad_id::text, squad_name, squad_code, NULL::integer, NULL::text, NULL::text FROM international_teams",
-      "UNION SELECT DISTINCT 'team', squad_id::text, squad_name, squad_nickname, NULL::integer, NULL::text, NULL::text FROM international_teams",
-      "UNION SELECT DISTINCT 'season', NULL::text, NULL::text, NULL::text, season, NULL::text, NULL::text FROM international_matches WHERE match_status = 'complete'",
+      paste("SELECT DISTINCT 'player' AS kind, player_id::text AS entity_id, canonical_name AS entity_name, player_name AS alias, NULL::integer AS season, NULL::text AS stat, NULL::text AS competition FROM", international_public_players_sql("p")),
+      paste("UNION SELECT DISTINCT 'player', player_id::text, canonical_name, short_display_name, NULL::integer, NULL::text, NULL::text FROM", international_public_players_sql("p")),
+      paste("UNION SELECT DISTINCT 'team', squad_id::text, squad_name, squad_code, NULL::integer, NULL::text, NULL::text FROM", international_public_teams_sql("t")),
+      paste("UNION SELECT DISTINCT 'team', squad_id::text, squad_name, squad_nickname, NULL::integer, NULL::text, NULL::text FROM", international_public_teams_sql("t")),
+      paste("UNION SELECT DISTINCT 'team', sides.nation_id::text, policy.display_name, aliases.alias, NULL::integer, NULL::text, NULL::text",
+            "FROM", international_public_matches_sql("m"),
+            "CROSS JOIN LATERAL (VALUES (m.scope_home_id, m.home_squad_id, m.home_squad_name),",
+            "(m.scope_away_id, m.away_squad_id, m.away_squad_name)) sides(nation_id, raw_id, raw_name)",
+            "JOIN public_senior_womens_national_sides policy ON policy.application_source = m.application_source AND policy.squad_id = sides.raw_id AND policy.squad_name = sides.raw_name",
+            "CROSS JOIN LATERAL (VALUES (policy.squad_name), (policy.nation)) aliases(alias)"),
+      paste("UNION SELECT DISTINCT 'season', NULL::text, NULL::text, NULL::text, season, NULL::text, NULL::text FROM", international_public_matches_sql("m"), "WHERE match_status = 'complete'"),
       paste("UNION SELECT DISTINCT 'player_stat', NULL::text, NULL::text, NULL::text, NULL::integer, stats.stat, NULL::text",
-            "FROM international_player_match_stats stats JOIN international_matches m ON m.match_id = stats.match_id",
-            "WHERE stats.match_value IS NOT NULL AND m.match_status = 'complete' AND m.season = stats.season",
-            "AND LOWER(stats.stat) NOT LIKE '%perc%' AND stats.stat NOT IN ('timeInPossession', 'missedShotConversion')",
-            "AND to_jsonb(m)->>'player_stats_source' = 'playerStats'",
-            "AND (stats.squad_id = m.home_squad_id OR stats.squad_id = m.away_squad_id)"),
-      "UNION SELECT DISTINCT 'competition', NULL::text, competition_name, NULL::text, season, NULL::text, competition_name FROM international_matches WHERE competition_name IS NOT NULL AND match_status = 'complete'"
+            "FROM international_player_match_stats stats JOIN", international_public_matches_sql("m"), "ON m.match_id = stats.match_id",
+            "WHERE stats.match_value IS NOT NULL AND LOWER(stats.stat) NOT LIKE '%perc%' AND stats.stat NOT IN ('timeInPossession', 'missedShotConversion')",
+            ask_stats_international_player_filter),
+      paste("UNION SELECT DISTINCT 'competition', NULL::text, competition_name, NULL::text, season, NULL::text, competition_name FROM", international_public_matches_sql("m"), "WHERE competition_name IS NOT NULL AND match_status = 'complete'")
     )
   }
   loaded <- ask_stats_catalog_rows(conn, domain, query, context)
@@ -109,6 +111,11 @@ ask_stats_domestic_query_rows <- function(conn, query, params, order, keep_empty
   rows
 }
 
+# Canonical display labels are pinned alongside national IDs in the scope policy.
+ask_stats_nation_label <- function(id) {
+  paste0("(SELECT display_name FROM public_senior_womens_national_sides WHERE canonical_id = ", id, " LIMIT 1)")
+}
+
 ask_stats_match_score_rows <- function(conn, domain, plan, context = NULL) {
   if (identical(domain, "domestic")) {
     query <- paste(
@@ -121,9 +128,9 @@ ask_stats_match_score_rows <- function(conn, domain, plan, context = NULL) {
   } else {
     query <- paste(
       "WITH match_rows AS (",
-      "SELECT home_squad_id AS entity_id, home_squad_name AS entity_name, away_squad_id AS opponent_id, away_squad_name AS opponent_name, season, round_number, match_id, local_start_time, utc_start_time, competition_name, home_score AS total_value FROM international_matches WHERE match_status = 'complete' AND home_score IS NOT NULL AND away_score IS NOT NULL",
+      "SELECT scope_home_id AS entity_id,", ask_stats_nation_label("m.scope_home_id"), "AS entity_name, scope_away_id AS opponent_id,", ask_stats_nation_label("m.scope_away_id"), "AS opponent_name, season, round_number, match_id, local_start_time, utc_start_time, competition_name, home_score AS total_value FROM", international_public_matches_sql("m"), "WHERE match_status = 'complete' AND home_score IS NOT NULL AND away_score IS NOT NULL",
       "UNION ALL",
-      "SELECT away_squad_id, away_squad_name, home_squad_id, home_squad_name, season, round_number, match_id, local_start_time, utc_start_time, competition_name, away_score FROM international_matches WHERE match_status = 'complete' AND home_score IS NOT NULL AND away_score IS NOT NULL",
+      "SELECT scope_away_id,", ask_stats_nation_label("m.scope_away_id"), ", scope_home_id,", ask_stats_nation_label("m.scope_home_id"), ", season, round_number, match_id, local_start_time, utc_start_time, competition_name, away_score FROM", international_public_matches_sql("m"), "WHERE match_status = 'complete' AND home_score IS NOT NULL AND away_score IS NOT NULL",
       ") SELECT match_rows.*, COUNT(*) OVER() AS result_count FROM match_rows WHERE 1=1"
     )
   }
@@ -159,18 +166,20 @@ ask_stats_international_player_filter <- paste(
 
 ask_stats_player_match_record_rows <- function(conn, domain, plan, context = NULL) {
   table <- if (identical(domain, "domestic")) "player_match_stats" else "international_player_match_stats"
-  player_table <- if (identical(domain, "domestic")) "players" else "international_players"
-  match_table <- if (identical(domain, "domestic")) "matches" else "international_matches"
+  player_table <- if (identical(domain, "domestic")) "players" else international_public_players_sql("ip")
+  match_table <- if (identical(domain, "domestic")) "matches m" else international_public_matches_sql("m")
   player_name <- "canonical_name"
   competition_column <- if (identical(domain, "international")) "MAX(m.competition_name) AS competition_name, MAX(m.utc_start_time) AS utc_start_time," else ""
+  team_name <- if (identical(domain, "international")) paste0("MAX(", ask_stats_nation_label("CASE WHEN m.home_squad_id = stats.squad_id THEN m.scope_home_id ELSE m.scope_away_id END"), ")") else "MAX(stats.squad_name)"
+  opponent_name <- if (identical(domain, "international")) paste0("MAX(", ask_stats_nation_label("CASE WHEN m.home_squad_id = stats.squad_id THEN m.scope_away_id ELSE m.scope_home_id END"), ")") else "MAX(CASE WHEN m.home_squad_id = stats.squad_id THEN m.away_squad_name WHEN m.away_squad_id = stats.squad_id THEN m.home_squad_name END)"
   params <- list(stat = plan$measure)
   query <- paste(
-    "SELECT stats.player_id AS entity_id, MAX(p.entity_name) AS entity_name, MAX(stats.squad_name) AS team_name,",
-    "MAX(CASE WHEN m.home_squad_id = stats.squad_id THEN m.away_squad_name WHEN m.away_squad_id = stats.squad_id THEN m.home_squad_name END) AS opponent_name,",
+    "SELECT stats.player_id AS entity_id, MAX(p.entity_name) AS entity_name,", team_name, "AS team_name,",
+    opponent_name, "AS opponent_name,",
     "stats.season, MAX(m.round_number) AS round_number, stats.match_id, MAX(m.local_start_time) AS local_start_time,", competition_column,
     "SUM(stats.match_value) AS total_value, COUNT(*) OVER() AS result_count",
     "FROM ", table, " stats JOIN (SELECT player_id, MIN(", player_name, ") AS entity_name FROM ", player_table, " GROUP BY player_id) p ON p.player_id = stats.player_id",
-    "JOIN ", match_table, " m ON m.match_id = stats.match_id",
+    "JOIN ", match_table, " ON m.match_id = stats.match_id",
     "WHERE stats.stat = ?stat AND stats.match_value IS NOT NULL"
   )
   if (identical(domain, "domestic")) {
@@ -183,11 +192,11 @@ ask_stats_player_match_record_rows <- function(conn, domain, plan, context = NUL
     params$player_id <- as.integer(plan$entity$id)
   }
   if (!is.null(plan$team_filter$id)) {
-    query <- paste0(query, " AND stats.squad_id = ?team_id")
+    query <- paste0(query, if (identical(domain, "international")) " AND ((stats.squad_id = m.home_squad_id AND m.scope_home_id = ?team_id) OR (stats.squad_id = m.away_squad_id AND m.scope_away_id = ?team_id))" else " AND stats.squad_id = ?team_id")
     params$team_id <- as.integer(plan$team_filter$id)
   }
   if (!is.null(plan$opponent$id)) {
-    query <- paste0(query, " AND ((stats.squad_id = m.home_squad_id AND m.away_squad_id = ?opponent_id) OR (stats.squad_id = m.away_squad_id AND m.home_squad_id = ?opponent_id))")
+    query <- paste0(query, if (identical(domain, "international")) " AND ((stats.squad_id = m.home_squad_id AND m.scope_away_id = ?opponent_id) OR (stats.squad_id = m.away_squad_id AND m.scope_home_id = ?opponent_id))" else " AND ((stats.squad_id = m.home_squad_id AND m.away_squad_id = ?opponent_id) OR (stats.squad_id = m.away_squad_id AND m.home_squad_id = ?opponent_id))")
     params$opponent_id <- as.integer(plan$opponent$id)
   }
   if (!is.null(plan$competition) && identical(domain, "international")) {
@@ -205,21 +214,23 @@ ask_stats_player_match_record_rows <- function(conn, domain, plan, context = NUL
 ask_stats_threshold_match_rows <- function(conn, domain, plan, context = NULL) {
   if (is.null(plan$entity$id) || !identical(plan$entity$type, "player")) return(NULL)
   table <- if (identical(domain, "domestic")) "player_match_stats" else "international_player_match_stats"
-  player_table <- if (identical(domain, "domestic")) "players" else "international_players"
-  match_table <- if (identical(domain, "domestic")) "matches" else "international_matches"
+  player_table <- if (identical(domain, "domestic")) "players" else international_public_players_sql("ip")
+  match_table <- if (identical(domain, "domestic")) "matches m" else international_public_matches_sql("m")
   player_name <- "canonical_name"
   if (!plan$comparator %in% c(">", ">=", "<", "<=", "=")) {
     stop("Unsupported threshold comparator.", call. = FALSE)
   }
   params <- list(stat = plan$measure, player_id = as.integer(plan$entity$id), threshold = as.numeric(plan$threshold))
   competition_column <- if (identical(domain, "international")) "MAX(m.competition_name) AS competition_name, MAX(m.utc_start_time) AS utc_start_time," else ""
+  team_name <- if (identical(domain, "international")) paste0("MAX(", ask_stats_nation_label("CASE WHEN m.home_squad_id = stats.squad_id THEN m.scope_home_id ELSE m.scope_away_id END"), ")") else "MAX(stats.squad_name)"
+  opponent_name <- if (identical(domain, "international")) paste0("MAX(", ask_stats_nation_label("CASE WHEN m.home_squad_id = stats.squad_id THEN m.scope_away_id ELSE m.scope_home_id END"), ")") else "MAX(CASE WHEN m.home_squad_id = stats.squad_id THEN m.away_squad_name WHEN m.away_squad_id = stats.squad_id THEN m.home_squad_name END)"
   query <- paste(
     "WITH per_match AS (",
-    "SELECT stats.player_id AS entity_id, MAX(p.entity_name) AS entity_name, MAX(stats.squad_name) AS team_name,",
-    "MAX(CASE WHEN m.home_squad_id = stats.squad_id THEN m.away_squad_name WHEN m.away_squad_id = stats.squad_id THEN m.home_squad_name END) AS opponent_name,",
+    "SELECT stats.player_id AS entity_id, MAX(p.entity_name) AS entity_name,", team_name, "AS team_name,",
+    opponent_name, "AS opponent_name,",
     "stats.season, MAX(m.round_number) AS round_number, stats.match_id, MAX(m.local_start_time) AS local_start_time,", competition_column, "SUM(stats.match_value) AS total_value",
     "FROM ", table, " stats JOIN (SELECT player_id, MIN(", player_name, ") AS entity_name FROM ", player_table, " GROUP BY player_id) p ON p.player_id = stats.player_id",
-    "JOIN ", match_table, " m ON m.match_id = stats.match_id",
+    "JOIN ", match_table, " ON m.match_id = stats.match_id",
     "WHERE stats.player_id = ?player_id AND stats.stat = ?stat AND stats.match_value IS NOT NULL"
   )
   if (identical(domain, "domestic")) {
@@ -228,11 +239,11 @@ ask_stats_threshold_match_rows <- function(conn, domain, plan, context = NULL) {
       "AND EXISTS (SELECT 1 FROM player_match_participation part WHERE part.player_id = stats.player_id AND part.match_id = stats.match_id AND part.season = stats.season AND part.squad_id = stats.squad_id)")
   } else if (identical(domain, "international")) query <- paste(query, ask_stats_international_player_filter)
   if (!is.null(plan$team_filter$id)) {
-    query <- paste0(query, " AND stats.squad_id = ?team_id")
+    query <- paste0(query, if (identical(domain, "international")) " AND ((stats.squad_id = m.home_squad_id AND m.scope_home_id = ?team_id) OR (stats.squad_id = m.away_squad_id AND m.scope_away_id = ?team_id))" else " AND stats.squad_id = ?team_id")
     params$team_id <- as.integer(plan$team_filter$id)
   }
   if (!is.null(plan$opponent$id)) {
-    query <- paste0(query, " AND ((stats.squad_id = m.home_squad_id AND m.away_squad_id = ?opponent_id) OR (stats.squad_id = m.away_squad_id AND m.home_squad_id = ?opponent_id))")
+    query <- paste0(query, if (identical(domain, "international")) " AND ((stats.squad_id = m.home_squad_id AND m.scope_away_id = ?opponent_id) OR (stats.squad_id = m.away_squad_id AND m.scope_home_id = ?opponent_id))" else " AND ((stats.squad_id = m.home_squad_id AND m.away_squad_id = ?opponent_id) OR (stats.squad_id = m.away_squad_id AND m.home_squad_id = ?opponent_id))")
     params$opponent_id <- as.integer(plan$opponent$id)
   }
   if (!is.null(plan$competition) && identical(domain, "international")) {
@@ -291,20 +302,25 @@ ask_stats_team_count_plan <- function(domain, plan, catalog) {
 ask_stats_team_count_rows <- function(conn, domain, plan, context = NULL) {
   international <- identical(domain, "international")
   table <- if (international) "international_matches" else "matches"
+  match_relation <- if (international) international_public_matches_sql("m") else "matches m"
   extra <- if (international) ", utc_start_time, competition_name" else ""
+  home_id <- if (international) "scope_home_id" else "home_squad_id"
+  away_id <- if (international) "scope_away_id" else "away_squad_id"
+  home_name <- if (international) ask_stats_nation_label("m.scope_home_id") else "home_squad_name"
+  away_name <- if (international) ask_stats_nation_label("m.scope_away_id") else "away_squad_name"
   query <- paste("WITH per_match AS (SELECT",
-    "CASE WHEN home_squad_id = ?team_id THEN home_squad_id ELSE away_squad_id END AS entity_id,",
-    "CASE WHEN home_squad_id = ?team_id THEN home_squad_name ELSE away_squad_name END AS entity_name,",
-    "CASE WHEN home_squad_id = ?team_id THEN away_squad_id ELSE home_squad_id END AS opponent_id,",
-    "CASE WHEN home_squad_id = ?team_id THEN away_squad_name ELSE home_squad_name END AS opponent_name,",
-    "CASE WHEN home_squad_id = ?team_id THEN home_score ELSE away_score END AS team_score,",
-    "CASE WHEN home_squad_id = ?team_id THEN away_score ELSE home_score END AS opponent_score,",
-    "season, round_number, match_id, local_start_time", extra, "FROM", table, "m",
-    "WHERE home_score IS NOT NULL AND away_score IS NOT NULL AND (home_squad_id = ?team_id OR away_squad_id = ?team_id)",
+    "CASE WHEN", home_id, "= ?team_id THEN", home_id, "ELSE", away_id, "END AS entity_id,",
+    "CASE WHEN", home_id, "= ?team_id THEN", home_name, "ELSE", away_name, "END AS entity_name,",
+    "CASE WHEN", home_id, "= ?team_id THEN", away_id, "ELSE", home_id, "END AS opponent_id,",
+    "CASE WHEN", home_id, "= ?team_id THEN", away_name, "ELSE", home_name, "END AS opponent_name,",
+    "CASE WHEN", home_id, "= ?team_id THEN home_score ELSE away_score END AS team_score,",
+    "CASE WHEN", home_id, "= ?team_id THEN away_score ELSE home_score END AS opponent_score,",
+    "season, round_number, match_id, local_start_time", extra, "FROM", match_relation,
+    "WHERE home_score IS NOT NULL AND away_score IS NOT NULL AND (", home_id, "= ?team_id OR", away_id, "= ?team_id)",
     "AND to_jsonb(m)->>'match_status' = 'complete'")
   params <- list(team_id = as.integer(plan$entity$id))
   if (!is.null(plan$opponent)) {
-    query <- paste(query, "AND ((home_squad_id = ?team_id AND away_squad_id = ?opponent_id) OR (away_squad_id = ?team_id AND home_squad_id = ?opponent_id))")
+    query <- paste(query, "AND ((", home_id, "= ?team_id AND", away_id, "= ?opponent_id) OR (", away_id, "= ?team_id AND", home_id, "= ?opponent_id))")
     params$opponent_id <- as.integer(plan$opponent$id)
   }
   if (!is.null(plan$competition)) {
@@ -657,7 +673,7 @@ ask_stats_query_response <- function(question, domain, plan, execution, availabl
       team = if (is.null(plan$team_filter$name)) NULL else jsonlite::unbox(plan$team_filter$name),
       opponent = if (is.null(plan$opponent$name)) NULL else jsonlite::unbox(plan$opponent$name),
       coverage = jsonlite::unbox(paste0(if (identical(domain, "international")) paste0(
-        "available international catalogues only; not every international fixture is covered",
+        "available senior women's national team catalogues only; not every international fixture is covered",
         if (!team_count && !identical(plan$measure, "team_match_score")) "; only matches marked playerStats are included; legacy and other unverified player stats are excluded; participation metadata may be incomplete; only matches with positive recorded minutes or quarters played are included" else ""
       ) else "available domestic archive records",
         if (team_count || identical(domain, "domestic")) "; only matches marked complete with both final scores are included; matches with unknown completion status are excluded" else ""))

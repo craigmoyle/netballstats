@@ -49,6 +49,10 @@ main <- function() {
   cases <- setNames(Filter(function(x) x$id %in% ids, corpus), ids)
   catalogs <- lapply(c("domestic", "international"), function(d) load_ask_stats_catalog(conn, d))
   names(catalogs) <- c("domestic", "international")
+  stopifnot(!9099L %in% catalogs$international$players$id,
+    !any(c(904L, 905L) %in% catalogs$international$teams$id),
+    !any(2031:2034 %in% catalogs$international$seasons),
+    !any(grepl("Fixture (School|Club|Mixed|Unknown)", catalogs$international$competitions)))
 
   # Exercise the actual route and DBI SQL trace against category-specific availability.
   route <- Filter(function(e) is.call(e) && identical(e[[1]], as.name("function")) &&
@@ -94,6 +98,13 @@ main <- function() {
   r <- request("Which teams had the most intercepts in 2023?", "international")
   stopifnot(r$action != "answer", calls == 1L, length(sql_trace) == 1L,
     !grepl("ask_has_evidence", sql_trace[[1]], fixed = TRUE), !length(r$rows))
+
+  DBI::dbBegin(conn)
+  DBI::dbExecute(conn, "UPDATE international_player_match_stats SET squad_name='School Club' WHERE player_id=9010 AND match_id=8802")
+  r <- request("Who had the most goal assists for the Diamonds in 2023?", "international")
+  stopifnot(r$action == "answer", calls == 2L, length(r$rows) > 0L,
+    all(vapply(r$rows, function(row) row$team_name == "Australian Diamonds", logical(1))))
+  DBI::dbRollback(conn)
 
   DBI::dbBegin(conn)
   DBI::dbExecute(conn, "DELETE FROM player_match_stats WHERE stat='feeds'")
@@ -171,6 +182,13 @@ main <- function() {
     list(response = r, plan = p$plan[[1]])
   }
   got <- lapply(cases, function(x) run(x$question, x$domain))
+  # Even a stale or forged catalogue cannot admit excluded performances into ranks.
+  DBI::dbExecute(conn, "INSERT INTO international_player_match_stats (player_id,match_id,squad_id,season,squad_name,stat,match_value) VALUES (9099,8891,901,2031,'Australian Schoolgirls','goalAssists',9999)")
+  excluded_plan <- got$I04$plan; excluded_plan$seasons <- 2031L
+  excluded_catalog <- catalogs$international; excluded_catalog$seasons <- sort(c(excluded_catalog$seasons, 2031L))
+  excluded <- ask_stats_rankings_response(conn, "international", excluded_plan, excluded_catalog)
+  stopifnot(excluded$summary$match_count == 0L, excluded$summary$result_count == 0L,
+    !length(excluded$rows), !length(excluded$results))
   r <- got$D04$response
   stopifnot(r$summary$match_count == 2L, setequal(vapply(r$rows, `[[`, integer(1), "match_id"), c(11024L,11324L)), r$parsed$comparison == ">=", r$parsed$threshold == 8)
   r <- got$D06$response
@@ -241,9 +259,7 @@ main <- function() {
   DBI::dbExecute(conn, "ALTER TABLE international_matches DROP COLUMN player_stats_source")
   for (q in c(cases$I04$question, "Which players had at least 0 net points and at least 0 intercepts in 2023?",
     "Which players had exactly 0 net points in 2023?")) {
-    r <- run(q, "international")$response
-    stopifnot(r$summary$match_count == 0L, r$summary$recorded_match_count == 0L,
-      !length(r$rows), grepl("legacy.*exclud", r$scope$coverage, ignore.case = TRUE))
+    stopifnot(inherits(tryCatch(run(q, "international"), error = identity), "error"))
   }
   DBI::dbExecute(conn, "ALTER TABLE international_matches ADD COLUMN player_stats_source text")
   DBI::dbExecute(conn, "UPDATE international_matches m SET player_stats_source=s.player_stats_source FROM saved_player_sources s WHERE s.match_id=m.match_id")
@@ -374,10 +390,14 @@ main <- function() {
     DBI::dbExecute(conn, paste("ALTER TABLE", table, "DROP COLUMN match_status"))
     for (plan in plans) {
       calls <- 0L
-      r <- ask_stats_rankings_response(conn, domain, plan, catalogs[[domain]])
-      stopifnot(calls == 1L, r$action == "builder", r$status == "parse_help_needed",
-        grepl("cannot confirm", r$reason), r$query_budget$used == 2L, !length(r$rows),
-        is.null(r$results), r$builder_prefill$stat == plan$measure, r$builder_prefill$domain == domain)
+      r <- tryCatch(ask_stats_rankings_response(conn, domain, plan, catalogs[[domain]]), error = identity)
+      if (domain == "international") {
+        stopifnot(calls == 1L, inherits(r, "error"))
+      } else {
+        stopifnot(calls == 1L, r$action == "builder", r$status == "parse_help_needed",
+          grepl("cannot confirm", r$reason), r$query_budget$used == 2L, !length(r$rows),
+          is.null(r$results), r$builder_prefill$stat == plan$measure, r$builder_prefill$domain == domain)
+      }
     }
   }
   cat("Ask the Stats rankings PostgreSQL checks passed.\n")

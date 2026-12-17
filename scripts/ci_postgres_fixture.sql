@@ -260,8 +260,23 @@ CREATE TABLE international_matches (
   home_score integer,
   away_score integer,
   local_start_time timestamptz NOT NULL,
-  utc_start_time timestamptz NOT NULL
+  utc_start_time timestamptz NOT NULL,
+  application_source text DEFAULT 'fixture'
 );
+
+CREATE TABLE public_senior_womens_national_sides (
+  application_source TEXT NOT NULL,
+  squad_id INTEGER NOT NULL,
+  squad_name TEXT NOT NULL,
+  nation TEXT NOT NULL,
+  canonical_id INTEGER NOT NULL,
+  display_name TEXT NOT NULL,
+  PRIMARY KEY (application_source, squad_id, squad_name)
+);
+INSERT INTO public_senior_womens_national_sides VALUES
+  ('fixture', 901, 'Australian Diamonds', 'Australia', 901, 'Australian Diamonds'),
+  ('fixture', 902, 'New Zealand', 'New Zealand', 902, 'New Zealand'),
+  ('fixture', 903, 'England', 'England', 903, 'England');
 
 CREATE TABLE international_teams (
   squad_id integer PRIMARY KEY,
@@ -318,13 +333,17 @@ CREATE TABLE international_player_match_participation (
 INSERT INTO international_teams (squad_id, squad_name, squad_nickname, squad_code) VALUES
   (901, 'Australian Diamonds', 'Diamonds', 'AUS'),
   (902, 'New Zealand', 'Silver Ferns', 'NZL'),
-  (903, 'England', 'Vitality Roses', 'ENG');
+  (903, 'England', 'Vitality Roses', 'ENG'),
+  (904, 'Fixture Club', 'Club', 'CLB'),
+  (905, 'Fixture Mixed', 'Mixed', 'MIX');
 
 INSERT INTO international_players (player_id, firstname, surname, short_display_name, player_name, canonical_name, search_name) VALUES
   (9010, 'Liz', 'Watson', 'L. Watson', 'Liz Watson', 'Liz Watson', 'lizwatson'),
   (9012, 'Mia', 'Reserve', 'M. Reserve', 'Mia Reserve', 'Mia Reserve', 'miareserve'),
   (9013, 'Nina', 'Unknown', 'N. Unknown', 'Nina Unknown', 'Nina Unknown', 'ninaunknown'),
-  (9014, 'Legacy', 'Player', 'L. Player', 'Legacy Player', 'Legacy Player', 'legacyplayer');
+  (9014, 'Legacy', 'Player', 'L. Player', 'Legacy Player', 'Legacy Player', 'legacyplayer'),
+  (9098, 'Multi', 'Nation', 'M. Nation', 'Multi Nation', 'Multi Nation', 'multination'),
+  (9099, 'Excluded', 'Player', 'E. Player', 'Excluded Player', 'Excluded Player', 'excludedplayer');
 
 INSERT INTO international_matches (
   match_id, season, round_number, game_number, competition_name, match_type, match_status,
@@ -348,10 +367,16 @@ INSERT INTO international_player_match_stats (player_id, match_id, squad_id, sea
 INSERT INTO international_player_match_participation (player_id, match_id, squad_id, season, quarters_played, minutes_played) VALUES
   (9010, 8801, 901, 2022, NULL, 60),
   (9010, 8802, 901, 2023, 4, NULL),
-  (9010, 8803, 901, 2024, 4, 60);
+  (9010, 8803, 901, 2024, 4, 60),
+  (9098, 8801, 901, 2022, 4, 60),
+  (9098, 8802, 901, 2023, 4, 60);
+INSERT INTO international_player_match_stats (player_id, match_id, squad_id, season, squad_name, stat, match_value) VALUES
+  (9098, 8801, 901, 2022, 'Australian Diamonds', 'netPoints', 4),
+  (9098, 8802, 901, 2023, 'Australian Diamonds', 'netPoints', 6);
 
 -- Reserves and unknown participation can have zero-valued stats; a player who played can too.
-INSERT INTO international_matches
+INSERT INTO international_matches (match_id, season, round_number, game_number, competition_name, match_type, match_status,
+  home_squad_id, home_squad_name, away_squad_id, away_squad_name, home_score, away_score, local_start_time, utc_start_time)
 SELECT n, 2023, 2, n, 'Netball World Cup', 'international', 'complete',
   901, 'Australian Diamonds', 903, 'England', 40, 39, '2023-08-06', '2023-08-06'
 FROM generate_series(8810, 8815) n;
@@ -364,7 +389,8 @@ INSERT INTO international_player_match_participation (player_id, match_id, squad
   (9010, 8814, 901, 2023, 0, NULL),
   (9010, 8815, 901, 2023, NULL, 0),
   (9012, 8810, 901, 2023, 0, 0),
-  (9013, 8811, 901, 2023, NULL, NULL);
+  (9013, 8811, 901, 2023, NULL, NULL),
+  (9014, 8810, 901, 2023, 0, 0);
 INSERT INTO international_player_match_stats (player_id, match_id, squad_id, season, squad_name, stat, match_value) VALUES
   (9012, 8810, 901, 2023, 'Australian Diamonds', 'netPoints', 0),
   (9013, 8811, 901, 2023, 'Australian Diamonds', 'netPoints', 0);
@@ -381,6 +407,10 @@ ALTER TABLE international_matches ADD COLUMN stats_source text;
 UPDATE international_matches SET player_stats_source = 'playerStats'
 WHERE match_id IN (8801, 8802, 8803, 8810, 8811, 8813, 8814, 8815);
 UPDATE international_matches SET stats_source = 'teamStats' WHERE match_id IN (8801, 8802, 8803);
+INSERT INTO international_player_match_participation (player_id, match_id, squad_id, season, quarters_played, minutes_played)
+VALUES (9098, 8813, 903, 2023, 4, 60);
+INSERT INTO international_player_match_stats (player_id, match_id, squad_id, season, squad_name, stat, match_value)
+VALUES (9098, 8813, 903, 2023, 'England', 'netPoints', 2);
 INSERT INTO international_team_match_stats (squad_id, match_id, season, squad_name, stat, match_value) VALUES
   (901, 8801, 2022, 'Australian Diamonds', 'goals', 60), (902, 8801, 2022, 'New Zealand', 'goals', 55),
   (901, 8801, 2022, 'Australian Diamonds', 'goalAttempts', 75), (902, 8801, 2022, 'New Zealand', 'goalAttempts', 100),
@@ -391,5 +421,28 @@ INSERT INTO international_team_match_stats (squad_id, match_id, season, squad_na
   (901, 8812, 2023, 'Australian Diamonds', 'goals', 999),
   (901, 8801, 2022, 'Australian Diamonds', 'centrePassToGoalPerc', 75),
   (901, 8801, 2022, 'Australian Diamonds', 'timeInPossession', 55);
+
+-- Excluded rows use extreme values so leaks into totals, metadata and identities are visible.
+-- The school row reuses a national squad ID; the last row has an unrecognised source.
+INSERT INTO international_matches (match_id, season, round_number, game_number, competition_name, match_type, match_status,
+  home_squad_id, home_squad_name, away_squad_id, away_squad_name, home_score, away_score,
+  local_start_time, utc_start_time, application_source, player_stats_source, stats_source) VALUES
+  (8891, 2031, 1, 1, 'Fixture School', 'international', 'complete', 901, 'Australian Schoolgirls', 902, 'New Zealand', 999, 1, '2031-01-01', '2031-01-01', 'fixture', 'playerStats', 'teamStats'),
+  (8892, 2032, 1, 1, 'Fixture Club', 'international', 'complete', 901, 'Australian Diamonds', 904, 'Fixture Club', 999, 1, '2032-01-01', '2032-01-01', 'fixture', 'playerStats', 'teamStats'),
+  (8893, 2033, 1, 1, 'Fixture Mixed', 'international', 'complete', 901, 'Australian Diamonds', 905, 'Fixture Mixed', 999, 1, '2033-01-01', '2033-01-01', 'fixture', 'playerStats', 'teamStats'),
+  (8894, 2034, 1, 1, 'Fixture Unknown Source', 'international', 'complete', 901, 'Australian Diamonds', 902, 'New Zealand', 999, 1, '2034-01-01', '2034-01-01', 'unknown-fixture', 'playerStats', 'teamStats');
+INSERT INTO international_player_match_participation (player_id, match_id, squad_id, season, quarters_played, minutes_played)
+SELECT p.player_id, m.match_id, m.home_squad_id, m.season, 4, 60
+FROM international_matches m CROSS JOIN (VALUES (9010), (9099)) p(player_id)
+WHERE m.match_id BETWEEN 8891 AND 8894;
+INSERT INTO international_player_match_stats (player_id, match_id, squad_id, season, squad_name, stat, match_value)
+SELECT p.player_id, m.match_id, m.home_squad_id, m.season, m.home_squad_name, 'goals', 9999
+FROM international_matches m CROSS JOIN (VALUES (9010), (9099)) p(player_id)
+WHERE m.match_id BETWEEN 8891 AND 8894;
+INSERT INTO international_player_match_stats (player_id, match_id, squad_id, season, squad_name, stat, match_value)
+VALUES (9099, 8891, 901, 2031, 'Australian Schoolgirls', 'scopeLeakStat', 9999);
+INSERT INTO international_team_match_stats (squad_id, match_id, season, squad_name, stat, match_value)
+SELECT m.home_squad_id, m.match_id, m.season, m.home_squad_name, 'goals', 19998
+FROM international_matches m WHERE m.match_id BETWEEN 8891 AND 8894;
 
 COMMIT;

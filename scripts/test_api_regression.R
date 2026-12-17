@@ -3017,6 +3017,26 @@ check_step('Integration: Mixed builder and parser calls succeed')
 # ============================================================================
 cat("\n[API] Testing /international/query against archive data...\n")
 international_meta <- request_json(base_url, '/international/meta', expected_status = 200L)
+for (prefix in c('', '/api')) {
+  meta_response <- httr::GET(build_endpoint_url(base_url, paste0(prefix, '/international/meta')))
+  assert_true(httr::status_code(meta_response) == 200L, 'International metadata should be available on both routes.')
+  assert_true(grepl('no-store', httr::headers(meta_response)[['cache-control']] %||% '', ignore.case = TRUE),
+              'International metadata must not be cached after classification changes.')
+}
+if (identical(scalar_value(meta$build_mode), 'ci-fixture')) {
+  for (prefix in c('', '/api')) {
+    scoped_meta <- request_json(base_url, paste0(prefix, '/international/meta'))
+    assert_true(!any(unlist(scoped_meta$seasons) %in% 2031:2034), 'Excluded fixture seasons leaked into metadata.')
+    assert_true(!'scopeLeakStat' %in% unlist(scoped_meta$player_stats), 'Excluded fixture stat leaked into metadata.')
+    scoped_matches <- request_json(base_url, paste0(prefix, '/international/matches'), query = list(limit = 200))
+    assert_true(!any(vapply(scoped_matches$matches, function(row) scalar_value(row$match_id) %in% 8891:8894, logical(1))),
+                'School, club, mixed or unknown-source matches leaked into results.')
+    scoped_players <- request_json(base_url, paste0(prefix, '/international/players'), query = list(search = 'Excluded'))
+    assert_true(length(scoped_players$players) == 0L, 'An excluded-only player leaked into the directory.')
+    request_json(base_url, paste0(prefix, '/international/player-profile'), query = list(player_id = 9099), expected_status = 404L)
+  }
+  check_step('API: international route aliases exclude non-national fixtures and identities')
+}
 if (length(international_meta$player_stats) > 0 && scalar_value(international_meta$match_count) > 0) {
   international_stat <- as.character(international_meta$player_stats[[1]])
   international_query <- request_json_post(base_url, '/international/query', list(
