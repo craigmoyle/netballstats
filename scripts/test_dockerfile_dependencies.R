@@ -30,23 +30,38 @@ assert_true(identical(super_netball$Source, "GitHub"), "Expected superNetballR t
 
 docker_text <- paste(readLines(dockerfile, warn = FALSE), collapse = "\n")
 uses_lockfile_restore <- grepl("renv::restore\\(", docker_text)
-uses_github_install <- grepl("install_github\\(", docker_text)
+uses_tarball_install <- grepl("remotes::install_url\\(", docker_text)
 
 assert_true(
-  uses_lockfile_restore || uses_github_install,
-  "Expected Dockerfile to install GitHub packages via renv::restore() or remotes::install_github()."
+  uses_lockfile_restore || uses_tarball_install,
+  "Expected Dockerfile to install GitHub packages via renv::restore() or pinned archive tarballs."
+)
+assert_true(
+  !grepl("remotes::install_github\\(", docker_text),
+  "Dockerfile must avoid unauthenticated GitHub API installs that hit shared-runner rate limits."
 )
 
-if (uses_github_install) {
-  github_ref <- sprintf(
-    "%s/%s@%s",
-    super_netball$RemoteUsername,
-    super_netball$RemoteRepo,
-    super_netball$RemoteRef
+if (uses_tarball_install) {
+  tarball_url <- function(package, ref) {
+    sprintf(
+      "https://github.com/%s/%s/archive/refs/tags/%s.tar.gz",
+      package$RemoteUsername,
+      package$RemoteRepo,
+      ref
+    )
+  }
+  expected_super_netball <- tarball_url(super_netball, super_netball$RemoteRef)
+  assert_true(
+    grepl(expected_super_netball, docker_text, fixed = TRUE),
+    sprintf("Expected Dockerfile to install superNetballR from %s.", expected_super_netball)
+  )
+  expected_netball <- tarball_url(
+    list(RemoteUsername = "craigmoyle", RemoteRepo = "netballR"),
+    "v0.5.0"
   )
   assert_true(
-    grepl(github_ref, docker_text, fixed = TRUE),
-    sprintf("Expected Dockerfile to install superNetballR from %s.", github_ref)
+    grepl(expected_netball, docker_text, fixed = TRUE),
+    sprintf("Expected Dockerfile to install netballR from %s.", expected_netball)
   )
 }
 
