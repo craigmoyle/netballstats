@@ -75,6 +75,9 @@ try {
   const international = await readFile(path.join(tempRoot, 'dist/assets', internationalName), 'utf8');
 
   assert.match(core, /\.player-dossier__pillars/);
+  assert.match(core, /--accent-ink:\s*#995716/, 'Light-theme amber text must use the readable ink token');
+  assert.match(core, /--accent-cool-ink:\s*var\(--light-teal-readable\)/, 'Light-theme teal text must use the readable ink token');
+  assert.doesNotMatch(core, /^\s*color:\s*var\(--accent(?:-strong|-cool)?\);/m, 'Accent text declarations must use readable ink tokens');
   assert.match(core, /\[data-theme=light\] \.round-preview-card\s*\{/, 'Round preview light-theme cards must remain in shared CSS');
   assert.doesNotMatch(core, /\.query-board\b|\.tabbed-panel__tabs\b/);
   assert.match(query, /\.query-board\b/);

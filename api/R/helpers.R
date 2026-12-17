@@ -65,10 +65,51 @@ anonymize_client_ip <- function(raw_ip) {
   }
 
   if (grepl(":", ip)) {
-    parts <- strsplit(ip, ":")[[1]]
-    if (length(parts) >= 5) {
-      return(paste0(c(head(parts, max(length(parts) - 5, 3)), rep("0", min(5, length(parts) - 3))), collapse = ":"))
+    ip <- sub("%[^%]*$", "", ip)
+    ip <- sub("^\\[", "", sub("\\]$", "", ip))
+    if (grepl("^::ffff:\\d+\\.\\d+\\.\\d+\\.\\d+$", ip, ignore.case = TRUE)) {
+      ipv4 <- sub("^::ffff:", "", ip, ignore.case = TRUE)
+      return(paste0("::ffff:", anonymize_client_ip(ipv4)))
     }
+
+    if (grepl("\\.", ip)) {
+      ipv4_match <- regexec("(\\d+\\.\\d+\\.\\d+\\.\\d+)$", ip, perl = TRUE)
+      ipv4_match <- regmatches(ip, ipv4_match)[[1]]
+      if (length(ipv4_match) == 2L) {
+        octets <- suppressWarnings(as.integer(strsplit(ipv4_match[[2]], "\\.", fixed = FALSE)[[1]]))
+        if (length(octets) == 4L && all(!is.na(octets) & octets >= 0L & octets <= 255L)) {
+          ip <- paste0(
+            sub("\\d+\\.\\d+\\.\\d+\\.\\d+$", "", ip),
+            sprintf("%x:%x", octets[[1]] * 256L + octets[[2]], octets[[3]] * 256L + octets[[4]])
+          )
+        } else {
+          return("")
+        }
+      }
+    }
+
+    has_double_colon <- grepl("::", ip, fixed = TRUE)
+    if (has_double_colon) {
+      pieces <- strsplit(ip, "::", fixed = TRUE)[[1]]
+      left <- if (startsWith(ip, "::")) character() else strsplit(pieces[[1]], ":", fixed = TRUE)[[1]]
+      right <- if (endsWith(ip, "::")) character() else {
+        right_text <- if (length(pieces) >= 2L) pieces[[2]] else ""
+        if (nzchar(right_text)) strsplit(right_text, ":", fixed = TRUE)[[1]] else character()
+      }
+      missing <- 8L - length(left) - length(right)
+      if (missing < 1L) {
+        return("")
+      }
+      groups <- c(left, rep("0", missing), right)
+    } else {
+      groups <- strsplit(ip, ":", fixed = TRUE)[[1]]
+    }
+
+    if (length(groups) != 8L || any(!grepl("^[0-9A-Fa-f]{1,4}$", groups))) {
+      return("")
+    }
+
+    return(paste0(c(head(groups, 3L), rep("0", 5L)), collapse = ":"))
   }
 
   ip
@@ -250,6 +291,14 @@ TEAM_OUTCOME_STATS <- c("wins", "losses", "draws")
 
 is_match_derived_team_stat <- function(stat) {
   !is.null(stat) && length(stat) && as.character(stat)[[1]] %in% MATCH_DERIVED_TEAM_STATS
+}
+
+is_team_points_stat <- function(stat) {
+  !is.null(stat) && length(stat) && identical(as.character(stat)[[1]], "points")
+}
+
+is_match_result_team_stat <- function(stat) {
+  is_match_derived_team_stat(stat) || is_team_points_stat(stat)
 }
 
 is_team_outcome_stat <- function(stat) {
@@ -7092,7 +7141,7 @@ build_trend_query <- function(subject, stat, seasons = NULL, conn) {
       )
       total <- if (nrow(season_data)) as.numeric(season_data$total[[1]]) %||% 0 else 0
       games <- if (nrow(season_data)) as.numeric(season_data$games[[1]]) %||% 0 else 0
-    } else if (is_match_derived_team_stat(stat)) {
+    } else if (is_match_result_team_stat(stat)) {
       agg <- fetch_team_season_aggregate(conn, subject_id, stat, season)
       total <- if (is.null(agg)) 0 else agg$total
       games <- if (is.null(agg)) 0 else agg$games %||% 0
@@ -7256,7 +7305,7 @@ build_combination_query <- function(filters, logical_operator = "AND", season = 
 
   for (i in seq_along(filters)) {
     f <- filters[[i]]
-    source_stat <- if (identical(f$stat, "goals")) "points" else f$stat
+    source_stat <- f$stat
     stat_param <- sprintf("stat_%d", i)
     threshold_param <- sprintf("threshold_%d", i)
     value_column <- sprintf("filter_%d", i)
@@ -8197,7 +8246,7 @@ fetch_team_season_aggregate <- function(conn, team_id, stat_key, season) {
     ))
   }
 
-  if (is_match_derived_team_stat(stat_key)) {
+  if (is_match_result_team_stat(stat_key)) {
     source <- if (has_home_venue_impact_rows(conn)) "hvir" else "matches"
     base_query <- build_match_result_team_query(
       stat = stat_key,
@@ -8299,7 +8348,7 @@ fetch_team_round_breakdown <- function(conn, team_id, stat_key, season) {
     return(list())
   }
 
-  if (is_match_derived_team_stat(stat_key)) {
+  if (is_match_result_team_stat(stat_key)) {
     source <- if (has_home_venue_impact_rows(conn)) "hvir" else "matches"
     base_query <- build_match_result_team_query(
       stat = stat_key,

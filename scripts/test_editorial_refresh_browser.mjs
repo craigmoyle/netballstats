@@ -407,6 +407,15 @@ try {
       assert.ok(await textContrast(footer) >= 4.5, `${label} footer focus contrast`);
     }
     await page.goto(`${origin}/`, { waitUntil: "networkidle" });
+    const seasonLabel = page.locator('label.season-choice').first();
+    await seasonLabel.waitFor();
+    await seasonLabel.focus();
+    await page.keyboard.press('Tab');
+    assert.notEqual(
+      await page.evaluate(() => document.activeElement?.type || ''),
+      'checkbox',
+      `${label} hidden season checkboxes stay out of Tab order`
+    );
     if (width <= 900) {
       await page.evaluate(() => {
         document.querySelector('#competition-season-panel').open = true;

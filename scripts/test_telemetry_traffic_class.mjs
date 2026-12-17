@@ -173,4 +173,25 @@ assert.equal(
 defaultBoot.telemetry.clearTrafficClassOverride();
 assert.equal(defaultBoot.telemetry.getTrafficClass(), "public", "Expected clearing the override to restore public traffic.");
 
+assert.equal(
+  defaultBoot.telemetry.pageTypeFromPath('/changelog'),
+  'changelog',
+  'Expected Changelog page views to use the changelog page type.'
+);
+assert.equal(
+  defaultBoot.telemetry.pageTypeFromPath('/home-court-advantage'),
+  'home-court-advantage',
+  'Expected Home Court Advantage page views to use the home-court-advantage page type.'
+);
+assert.equal(
+  defaultBoot.telemetry.pageTypeFromPath('/nwar'),
+  'nwar',
+  'Expected nWAR page views to use the nwar page type.'
+);
+assert.equal(
+  defaultBoot.telemetry.pageTypeFromPath('/international/player'),
+  'international-player-:id',
+  'Expected international player profile page views to use the player page type.'
+);
+
 console.log("Telemetry traffic class checks passed.");

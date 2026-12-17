@@ -811,6 +811,7 @@
 
       const input = document.createElement("input");
       input.type = "checkbox";
+      input.tabIndex = -1;
       if (inputName) {
         input.name = inputName;
       }

@@ -48,6 +48,30 @@ assert_true(identical(telemetry_default_traffic_class(production_request), ""), 
 assert_true(identical(record$properties$safe_metric, "42"), "Expected safe properties to be retained.")
 assert_true(is.null(record$properties$message) && is.null(record$properties$prompt), "Expected free-text telemetry properties to be dropped.")
 assert_true(identical(record$client_ip, "203.0.113.0"), "Expected client IP anonymization before storage.")
+assert_true(
+  identical(anonymize_client_ip("2001:db8::abcd"), "2001:db8:0:0:0:0:0:0"),
+  "Expected compressed IPv6 addresses to zero the last five groups."
+)
+assert_true(
+  identical(anonymize_client_ip("::ffff:203.0.113.44"), "::ffff:203.0.113.0"),
+  "Expected IPv4-mapped IPv6 addresses to mask the embedded IPv4 address."
+)
+assert_true(
+  identical(anonymize_client_ip("2001:db8:1:2:3:4:5:6"), "2001:db8:1:0:0:0:0:0"),
+  "Expected full IPv6 addresses to zero the last five groups."
+)
+assert_true(
+  identical(anonymize_client_ip("not-an-ip"), "not-an-ip"),
+  "Expected non-IP input to pass through unchanged."
+)
+assert_true(
+  identical(anonymize_client_ip("2001:db8:::bad"), ""),
+  "Expected malformed IPv6 input to be dropped."
+)
+assert_true(
+  all(c("changelog", "home-court-advantage", "nwar") %in% allowed_browser_page_types),
+  "Expected telemetry allowlist to include changelog, home-court-advantage and nwar page types."
+)
 
 Sys.unsetenv(c(
   "NETBALL_STATS_TELEMETRY_DB_HOST",
