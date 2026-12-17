@@ -35,8 +35,8 @@
           </div>
           <span class="page-nav__divider" aria-hidden="true"></span>
           <a class="page-nav__link" href="/international/">Archive</a>
-          <a class="page-nav__link" href="/international/players/">Players</a>
-          <a class="page-nav__link" href="/international/query/">Ask</a>
+          <a class="page-nav__link" href="/international/players/" aria-current="page">Players</a>
+          <a class="page-nav__link" href="/international/query/">Ask the stats</a>
           <a class="page-nav__link" href="/international/compare/">Compare</a>
           <span class="page-nav__divider" aria-hidden="true"></span>
           <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Current theme dark. Switch to light theme"><span class="theme-toggle__kicker">Reading mode</span><span class="theme-toggle__value">Night desk</span></button>
@@ -50,7 +50,7 @@
           <p id="player-intro" class="intro-copy player-intro">
             Career totals and season ledger across the international archive.
           </p>
-          <div id="player-squads" class="tag-list" aria-label="Player clubs"></div>
+          <div id="player-squads" class="tag-list" aria-label="Player teams"></div>
         </div>
 
         <aside class="hero-aside" aria-label="Player profile">
@@ -101,7 +101,7 @@
             <span id="summary-seasons" class="summary-card__value"></span>
           </article>
           <article class="summary-card">
-            <span class="summary-card__label">Clubs</span>
+            <span class="summary-card__label">Teams</span>
             <span id="summary-teams" class="summary-card__value"></span>
           </article>
           <article class="summary-card">
@@ -129,7 +129,7 @@
             </div>
             <div class="table-wrapper table-wrapper--spotlight">
               <table class="stack-table" aria-describedby="career-stats-caption">
-                <caption id="career-stats-caption" class="table-caption">Career totals and per-game averages.</caption>
+                <caption id="career-stats-caption" class="table-caption">Selected career totals and per-game averages.</caption>
                 <thead>
                   <tr>
                     <th scope="col">Stat</th>
@@ -153,7 +153,7 @@
         <div class="player-toolbar">
           <div class="panel__heading">
             <p class="panel__eyebrow">Season by season</p>
-            <h2>Season ledger</h2>
+            <h2 id="season-ledger-heading">Season ledger</h2>
             <p class="panel__lead">Read totals first, then switch to average per game when you want a fairer season-to-season comparison.</p>
             <p id="season-ledger-notes" class="season-ledger__notes">Loading season context…</p>
           </div>
@@ -162,7 +162,7 @@
             <button type="button" class="button button--small button--ghost" data-metric="average" aria-pressed="false">Avg/game</button>
           </div>
         </div>
-        <div class="table-wrapper">
+        <div class="table-wrapper" role="region" aria-labelledby="season-ledger-heading" tabindex="0">
           <table class="season-table stack-table stack-table--season" aria-describedby="season-table-caption">
             <caption id="season-table-caption" class="table-caption">Season totals for key stats.</caption>
             <thead>

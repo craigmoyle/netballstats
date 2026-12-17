@@ -4,7 +4,7 @@ function normaliseDomesticProfile(profile, helpers) {
   const seasons = (profile.season_summaries || []).map((summary) => ({
     season: Number(summary.season || 0),
     squadNames: summary.squad_names || [],
-    games: Number(summary.matches_played || 0),
+    games: summary.matches_played == null ? null : Number(summary.matches_played),
     stats: helpers.normaliseStatRows(summary.stats, {
       totalKey: "total_value",
       averageKey: "average_value",
@@ -21,9 +21,9 @@ function normaliseDomesticProfile(profile, helpers) {
     overview: {
       firstSeason: overview.first_season,
       lastSeason: overview.last_season,
-      seasons: overview.seasons_played || 0,
-      teams: overview.teams_played || 0,
-      games: overview.games_played || 0,
+      seasons: overview.seasons_played ?? null,
+      teams: overview.teams_played ?? null,
+      games: overview.games_played ?? null,
       squadNames: overview.squad_names || []
     },
     availableStats: profile.available_stats || [],
@@ -36,7 +36,7 @@ PlayerShared.mountPlayerDossier({
   scope: "domestic",
   endpoint: "/player-profile",
   recordLabel: "Archive record",
-  groupNoun: "clubs",
+  groupNoun: "club",
   groupLabel: "Clubs",
   loadingMessages: [
     "Loading player record…",
@@ -47,18 +47,18 @@ PlayerShared.mountPlayerDossier({
   readyMessage: "Player profile ready.",
   errorMessage: "Unable to load the player profile.",
   normaliseProfile: normaliseDomesticProfile,
-  buildNotes(profile, topCareerStat, { formatNumber, formatStatLabel }) {
-    const peakSeason = profile.seasons.slice().sort((left, right) => Number(right.games) - Number(left.games))[0];
+  buildNotes(profile, topCareerStat, { countLabel, formatNumber, formatStatLabel }) {
+    const peakSeason = profile.seasons.filter((season) => season.games != null).sort((left, right) => Number(right.games) - Number(left.games))[0];
     return [
-      peakSeason ? `Peak workload: ${formatNumber(peakSeason.games)} games in ${peakSeason.season}.` : "Peak workload unavailable.",
+      peakSeason ? `Peak workload: ${countLabel(peakSeason.games, "game")} in ${peakSeason.season}.` : "Peak workload unavailable.",
       topCareerStat ? `Signature total: ${formatNumber(topCareerStat.total)} ${formatStatLabel(topCareerStat.stat).toLowerCase()}.` : "Signature total unavailable.",
       profile.overview.squadNames.length ? `Club trail: ${profile.overview.squadNames.join(" / ")}.` : "Club trail unavailable."
     ];
   },
   telemetryProperties(profile, _rawProfile, bucketCount) {
     return {
-      season_count_bucket: bucketCount(profile.overview.seasons, [0, 1, 2, 3, 5, 8, 12]),
-      team_count_bucket: bucketCount(profile.overview.teams, [0, 1, 2, 3, 5]),
+      season_count_bucket: bucketCount(profile.overview.seasons ?? undefined, [0, 1, 2, 3, 5, 8, 12]),
+      team_count_bucket: bucketCount(profile.overview.teams ?? undefined, [0, 1, 2, 3, 5]),
       stat_count_bucket: bucketCount(profile.availableStats.length, [0, 1, 3, 5, 10, 15, 20])
     };
   }

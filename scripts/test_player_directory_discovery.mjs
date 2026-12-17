@@ -14,10 +14,13 @@ class Element {
   appendChild(child) { this.append(child); }
   replaceChildren(...children) { this.children = []; this.append(...children); }
   contains() { return false; }
+  querySelector() { return this.children[0]; }
+  focus() {}
   addEventListener(event, callback) { this[event] = callback; }
 }
-const ids = ["directory-status", "directory-total", "directory-summary", "directory-results-meta", "directory-search-input", "directory-grid"];
+const ids = ["directory-status", "directory-total", "directory-summary", "directory-results-meta", "directory-search-input", "directory-grid", "directory-retry"];
 const elements = Object.fromEntries(ids.map((id) => [id, new Element()]));
+elements["directory-retry"].append(new Element("button"));
 const requests = [];
 const events = [];
 let pendingDebounce;
@@ -70,4 +73,33 @@ type(""); flush();
 assert.equal(elements["directory-grid"].children.length, 3);
 assert.equal(requests.length, 1, "Filtering must not make HTTP requests");
 assert.ok(!JSON.stringify(events).includes("O’Neil"));
+
+const retryElements = Object.fromEntries(ids.map((id) => [id, new Element()]));
+const retryButton = new Element("button");
+retryElements["directory-retry"].append(retryButton);
+const retries = [];
+const retryContext = {
+  ...context,
+  document: { ...context.document, getElementById: (id) => retryElements[id] },
+  window: { ...context.window, NetballStatsUI: { ...context.window.NetballStatsUI,
+    fetchJson: (path, params) => new Promise((resolve, reject) => retries.push({ path, params, resolve, reject })) } }
+};
+vm.runInNewContext(await readFile("assets/players.js", "utf8"), retryContext);
+retryElements["directory-search-input"].value = "O’Neil";
+retries[0].reject(Object.assign(new Error("private"), { status: 429, retryAfter: "12" }));
+await settle();
+assert.match(retryElements["directory-status"].textContent, /12 seconds/);
+assert.equal(retryElements["directory-retry"].hidden, false);
+retryButton.click();
+retryButton.click();
+assert.equal(retries.length, 2, "Retry is single-flight even for repeated activation");
+assert.equal(retryButton.disabled, true);
+retries[1].resolve({ data: [player, ...Array.from({ length: 1999 }, (_, i) => ({ player_id: i + 2, player_name: `Player ${i}` }))] });
+await settle();
+assert.equal(retryElements["directory-total"].textContent, "2000");
+assert.match(retryElements["directory-summary"].textContent, /first 2,000/);
+assert.equal(retryElements["directory-search-input"].value, "O’Neil");
+assert.equal(retryElements["directory-grid"].children.length, 1);
+assert.equal(retryElements["directory-retry"].hidden, true);
+assert.ok(retries.every(({ path, params }) => path === "/players" && params === undefined));
 console.log("Player directory discovery checks passed.");

@@ -9,6 +9,7 @@ const {
   syncResponsiveTable = () => {}
 } = window.NetballStatsUI || {};
 const {
+  bucketCount = () => "unknown",
   trackEvent = () => {}
 } = window.NetballStatsTelemetry || {};
 
@@ -280,7 +281,7 @@ function renderResult(question, result) {
 
   elements.resultsContent.replaceChildren();
   clarificationForm = null;
-  appendText(elements.resultsContent, "p", result.action === "unsupported"
+  appendText(elements.resultsContent, "h2", result.action === "unsupported"
     ? unsupportedMessage(result.reason)
     : (result.answer || result.clarification || result.reason || "No answer is available."), "query-answer");
   const scopeMeta = [
@@ -645,7 +646,7 @@ async function submitQuery(question, followup = false, builderRetry = false, tar
       );
     }
     trackEvent("international_query_submitted", {
-      question_length: question.length,
+      question_length_bucket: bucketCount(question.length, [0, 20, 40, 80, 120, 180]),
       had_results: result.action === "answer" ? "true" : "false",
       query_status: result.action || result.status || "unknown"
     });
@@ -662,7 +663,7 @@ async function submitQuery(question, followup = false, builderRetry = false, tar
       showStatus("The query could not be completed. Try again or choose an example above.", "error");
     }
     trackEvent("international_query_error", {
-      question_length: question.length,
+      question_length_bucket: bucketCount(question.length, [0, 20, 40, 80, 120, 180]),
       error_type: error.name || "unknown"
     });
   } finally {
@@ -739,7 +740,6 @@ function initialise() {
     }
   });
   if (elements.help) elements.help.hidden = false;
-  elements.input?.focus();
   trackEvent("international_query_viewed");
 }
 

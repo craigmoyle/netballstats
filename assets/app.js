@@ -85,7 +85,7 @@ function clearChart(container, message) {
   setChartPlaceholder(container, message);
 }
 
-const CHARTS_LOAD_ERROR_MESSAGE = "Charts couldn't load. Refresh the page and try again.";
+const CHARTS_LOAD_ERROR_MESSAGE = "Chart unavailable. Choose Table to see the results.";
 
 function runWithCharts(run, errorContainers = []) {
   return loadChartsModule().then(run).catch((error) => {

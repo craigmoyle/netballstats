@@ -1,8 +1,30 @@
 (function attachNetballCharts(global) {
   const { formatNumber } = global.NetballStatsUI || {};
   let chartDescriptionIndex = 0;
+  const chartLabels = new WeakMap();
+  const chartResizeObserver = global.ResizeObserver && new global.ResizeObserver((entries) => {
+    entries.forEach(({ target }) => syncChartScroll(target));
+  });
+
+  function syncChartScroll(container) {
+    const label = chartLabels.get(container);
+    if (!label) return;
+    const scrollable = container.clientWidth > 0 && container.scrollWidth > container.clientWidth;
+    if (scrollable) container.setAttribute("tabindex", "0");
+    else container.removeAttribute("tabindex");
+    container.setAttribute("aria-label", scrollable ? `${label}. Scroll horizontally with the arrow keys.` : label);
+  }
+
+  if (!chartResizeObserver) {
+    global.addEventListener("resize", () => {
+      document.querySelectorAll(".chart-shell[role='img']").forEach(syncChartScroll);
+    });
+  }
 
   function clearChart(container, message) {
+    chartResizeObserver?.unobserve(container);
+    chartLabels.delete(container);
+    container.removeAttribute("tabindex");
     container.replaceChildren();
     container.dataset.state = "empty";
     container.removeAttribute("role");
@@ -47,7 +69,9 @@
     container.replaceChildren(...nodes.filter(Boolean));
     container.removeAttribute("data-state");
     container.setAttribute("role", "img");
-    container.setAttribute("aria-label", ariaLabel);
+    chartLabels.set(container, ariaLabel);
+    syncChartScroll(container);
+    chartResizeObserver?.observe(container);
     container.removeAttribute("aria-live");
 
     if (!summaryText) {
@@ -64,8 +88,8 @@
   }
 
   function summariseHorizontalBarChart(rows) {
-    const highest = rows[0];
-    const lowest = rows[rows.length - 1];
+    const highest = rows.reduce((best, row) => row.value > best.value ? row : best);
+    const lowest = rows.reduce((best, row) => row.value < best.value ? row : best);
     const parts = [
       `${rows.length} ranked entries shown.`,
       `Highest is ${highest.label} with ${formatNumber(highest.value)}.`

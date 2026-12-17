@@ -113,6 +113,7 @@ const elements = {
   answerHeadline: document.getElementById("answer-headline"),
   answerMeta: document.getElementById("answer-meta"),
   interpretationGrid: document.getElementById("interpretation-grid"),
+  interpretationDetails: document.getElementById("query-interpretation"),
   queryHelp: document.getElementById("query-help"),
   queryHelpSummary: document.getElementById("query-help-summary"),
   queryState: document.getElementById("query-state"),
@@ -672,12 +673,20 @@ function applyQuestionText(question, { focus = true } = {}) {
   }
 }
 
+function clearInterpretation() {
+  elements.interpretationGrid.replaceChildren();
+  if (elements.interpretationDetails) {
+    elements.interpretationDetails.hidden = true;
+    elements.interpretationDetails.open = false;
+  }
+}
+
 function setIdleState() {
   hideErrorBanner();
   setTableSchema("player");
   elements.answerHeadline.textContent = "Ask about a player, team, or stat.";
   elements.answerMeta.textContent = "The answer appears first, with the matching evidence underneath.";
-  elements.interpretationGrid.replaceChildren();
+  clearInterpretation();
   renderDefaultQueryState();
   if (elements.queryPulseSection) {
     elements.queryPulseSection.hidden = true;
@@ -710,8 +719,15 @@ function renderMeta(meta) {
   }
 }
 
+function interpretationFilter(parsed = {}) {
+  return parsed.filter_label
+    || (Array.isArray(parsed.conditions) && parsed.conditions.length ? parsed.conditions.map((condition) => `${formatStatLabel(condition.measure)} ${condition.comparator} ${formatNumber(condition.threshold)}`).join(` ${parsed.logic || "AND"} `) : "")
+    || ((parsed.comparison_label || parsed.comparison) && parsed.threshold != null ? `${parsed.comparison_label || parsed.comparison} ${formatNumber(parsed.threshold)}` : "");
+}
+
 function renderInterpretation(parsed = {}) {
   elements.interpretationGrid.replaceChildren();
+  if (elements.interpretationDetails) elements.interpretationDetails.hidden = false;
   const seasonValue = Array.isArray(parsed.seasons) && parsed.seasons.length
     ? parsed.seasons.join(", ")
     : (parsed.season || "All seasons");
@@ -727,11 +743,7 @@ function renderInterpretation(parsed = {}) {
     ["Subject", subjectValue],
     ["Subject type", subjectType === "team" ? "Team" : "Player"],
     ["Stat", statValue],
-    ["Filter", parsed.filter_label
-      || (Array.isArray(parsed.conditions) && parsed.conditions.length ? parsed.conditions.map((condition) => `${formatStatLabel(condition.measure)} ${condition.comparator} ${formatNumber(condition.threshold)}`).join(` ${parsed.logic || "AND"} `) : "")
-      || ((parsed.comparison_label || parsed.comparison) && parsed.threshold !== undefined && parsed.threshold !== null
-        ? `${parsed.comparison_label || parsed.comparison} ${formatNumber(parsed.threshold)}`
-        : "None")],
+    ["Filter", interpretationFilter(parsed) || "None"],
     ["Ranking", parsed.ranking || "--"],
     ["Team filter", parsed.team_filter || "Any"],
     ["Opponent", parsed.opponent_name || "Any"],
@@ -764,11 +776,18 @@ function normalizeLegacySupportedResult(result) {
   const evidenceCount = summary.performance_count ?? matchCount;
   const seasonal = Array.isArray(result.seasonal_results);
   const evidenceUnit = seasonal ? "subject-match record" : "matching performance";
+  const filter = interpretationFilter(parsed);
   const scopeMeta = [
     Array.isArray(result.scope?.seasons) && result.scope.seasons.length
       ? `Seasons used: ${result.scope.seasons.join(", ")}`
       : (result.scope?.season_range ? `Season range: ${result.scope.season_range}` : ""),
-    result.scope?.coverage || ""
+    result.scope?.coverage || "",
+    filter ? `Filter: ${filter}` : "",
+    parsed.team_filter ? `Team: ${parsed.team_filter}` : "",
+    parsed.opponent_name ? `Opponent: ${parsed.opponent_name}` : "",
+    parsed.competition ? `Competition: ${parsed.competition}` : "",
+    parsed.intent_type === "comparison" && ["total", "average"].includes(parsed.aggregation)
+      ? `Compare by: ${parsed.aggregation === "average" ? "Average per match" : "Total"}` : ""
   ].filter(Boolean).join(" · ");
 
   return {
@@ -1175,7 +1194,7 @@ function renderUnsupported(result) {
   elements.answerMeta.textContent = outsideArchive
     ? "Try a question about recorded matches or statistics."
     : "Try one of the working shapes below, or open the builder to assemble it piece by piece.";
-  elements.interpretationGrid.replaceChildren();
+  clearInterpretation();
   if (elements.queryHelpSummary) {
     elements.queryHelpSummary.textContent = result.status === "ambiguous"
       ? "Need a clearer version?"
@@ -1215,7 +1234,7 @@ function renderParserGuidance({ message, confidence = "LOW", examples = FALLBACK
   }
   elements.answerHeadline.textContent = "The parser needs a clearer question.";
   elements.answerMeta.textContent = "Start with the subject, then the stat, then the kind of answer you want. You can also open the builder.";
-  elements.interpretationGrid.replaceChildren();
+  clearInterpretation();
   renderQueryState({
     title: confidence === "LOW" ? "Try one of these working questions" : "Tighten the question",
     description: guidance,
@@ -1280,7 +1299,8 @@ function renderResult(result) {
       ? `Question: ${result.original_question} · Answer the follow-up above, or edit your original question.`
       : "Try the suggested rewrite, or open the builder if you want to build it piece by piece.";
     if (result.original_question && pendingClarification) showClarificationForm(result.followup || "", result.target || "", result.candidates || []);
-    elements.interpretationGrid.replaceChildren();
+    clearInterpretation();
+    elements.tableMeta.textContent = "";
     clearTable("No rows yet. Try the rewrite, or open the builder to continue.");
     hideQueryCitation();
     return;

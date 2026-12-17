@@ -1512,6 +1512,7 @@ try {
     }
   }
 
+  if (!process.env.NETBALL_STATS_EVIDENCE_ONLY) {
   await page.goto(`http://127.0.0.1:${port}/international/`, { waitUntil: "domcontentloaded" });
   await page.getByText(/Player and team stats use verified match records/i).waitFor();
   await page.locator("#int-team-leaders-body tr").first().waitFor();
@@ -1647,6 +1648,7 @@ try {
   await page.getByRole("heading", { name: "Legacy Player", exact: true }).waitFor();
   assert.equal((await page.locator("#summary-games").textContent()).trim(), "0");
   assert.match(await page.locator("#career-stats-body").textContent(), /No career stats/);
+  }
 
   const routes = [
     "/", "/changelog/", "/compare/", "/home-court-advantage/", "/ideas/",

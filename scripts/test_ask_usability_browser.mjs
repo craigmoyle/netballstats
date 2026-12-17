@@ -32,6 +32,8 @@ try {
   await page.addInitScript(() => {
     window.NETBALL_STATS_CONFIG = { apiBaseUrl: "/api" };
     window.__events = [];
+    window.__copied = "";
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text) => { window.__copied = text; } } });
     let telemetry;
     Object.defineProperty(window, "NetballStatsTelemetry", { configurable: true, get: () => telemetry, set: (value) => {
       telemetry = value;
@@ -41,7 +43,7 @@ try {
       }
     } });
   });
-  let response = { action: "answer", status: "supported", answer: "Answer ready", summary: { match_count: 1 }, rows: [{ match_id: 1, total_value: 1 }] };
+  let response = { action: "answer", status: "supported", answer: "Answer ready", parsed: { intent_type: "highest", subject_type: "player", player_name: "Test Player", stat: "gain", season: 2025 }, summary: { match_count: 1 }, rows: [{ match_id: 1, total_value: 1 }] };
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/ask") {
@@ -54,6 +56,11 @@ try {
   });
   for (const domain of ["domestic", "international"]) {
     await page.goto(`${origin}/${domain === "domestic" ? "query" : "international/query"}/`);
+    if (domain === "international") {
+      assert.notEqual(await page.evaluate(() => document.activeElement?.id), "question-input", "Loading the page must not skip the navigation for keyboard users");
+      await page.keyboard.press("Tab");
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("href")), "#main-content", "The skip link must be first in keyboard order");
+    }
     if (domain === "domestic") await page.locator("#query-support summary").click();
     const buttons = page.locator(domain === "domestic" ? "#example-strip button[data-example]" : "#query-help button[data-example]");
     assert.ok(await buttons.count() >= 2);
@@ -67,11 +74,33 @@ try {
       assert.equal(requests.length, before + 1, "Keyboard activation runs exactly once");
       assert.deepEqual(requests.at(-1), { domain, question, clarification_used: false });
       assert.match(await page.locator(domain === "domestic" ? "#answer-headline" : "#results-content .query-answer").innerText(), /Answer ready/);
+      if (domain === "international") {
+        assert.equal(await page.locator("#results-content .query-answer").evaluate((el) => el.tagName), "H2", "The answer leads the results hierarchy");
+        assert.equal(await page.locator("#results-question").evaluate((el) => el.tagName), "P", "The question is supporting context");
+      }
       assert.ok(await page.locator(domain === "domestic" ? "#query-rows-body td" : "#results-content tbody td").count(), "Evidence remains visible");
       assert.equal(await button.isVisible(), true, "Examples stay available after results");
       assert.equal(new URL(page.url()).searchParams.has("q"), false);
     }
     if (domain === "domestic") {
+      const order = await page.evaluate(() => {
+        const ids = ["answer-headline", "query-table", "query-interpretation", "query-citation"];
+        return ids.every((id, i) => !i || Boolean(document.getElementById(ids[i - 1]).compareDocumentPosition(document.getElementById(id)) & Node.DOCUMENT_POSITION_FOLLOWING));
+      });
+      assert.equal(order, true, "Answer and evidence precede secondary details");
+      const interpretation = page.locator("#query-interpretation");
+      const citation = page.locator("#query-citation details");
+      assert.equal(await interpretation.evaluate((el) => el.open), false);
+      assert.equal(await citation.evaluate((el) => el.open), false);
+      await interpretation.locator("summary").focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await page.locator("#interpretation-grid").isVisible(), true);
+      assert.match(await page.locator("#interpretation-grid").innerText(), /Test Player/);
+      await citation.locator("summary").focus();
+      await page.keyboard.press("Space");
+      assert.equal(await page.locator("#query-citation-text").isVisible(), true);
+      await page.getByRole("button", { name: "Copy citation" }).click();
+      assert.match(await page.evaluate(() => window.__copied), /Question:/);
       const headline = await page.locator("#answer-headline").textContent();
       const evidence = await page.locator("#query-rows-body").textContent();
       await page.getByRole("button", { name: "Open the builder" }).click();
@@ -160,11 +189,18 @@ try {
       await pending;
       assert.equal(requests.length, before + 1);
     }
-    response = { action: "clarify", clarification: "Which player?", missing: ["entity"], candidates: [{ type: "player", id: 1, name: "Jane Smith" }, { type: "player", id: 2, name: "Jo Smith" }, { name: "<img src=x>" }], continuation: "secret" };
+    response = { action: "clarify", clarification: "Which player?", missing: ["entity"], candidates: [{ type: "player", id: 1, name: "Jane Smith" }, { type: "player", id: 2, name: "Jo Smith" }, { name: "<img src=x>" }], continuation: "secret", query_budget: { used: 1, maximum: 3 } };
     const original = "How many times did Example reach 10 gains?";
     await ask(original);
     const guidance = page.locator(domain === "domestic" ? "#error-banner-actions" : "#results-content");
     await guidance.getByText(/Jane Smith/).waitFor();
+    assert.equal(await page.getByLabel("Your answer to the follow-up").evaluate((el) => document.activeElement === el), true);
+    if (domain === "domestic") {
+      assert.equal(await page.locator("#query-interpretation").isVisible(), false);
+      assert.equal(await page.locator("#query-citation").isVisible(), false);
+      assert.equal(await page.locator("#table-meta").textContent(), "", "Prior evidence counts must not survive clarification");
+      assert.match(await page.locator("#query-rows-body").innerText(), /No rows yet/);
+    }
     assert.match(await guidance.innerText(), /Jane Smith/);
     assert.match(await guidance.innerText(), /Jo Smith/);
     assert.equal(await guidance.locator("img").count(), 0);
@@ -174,9 +210,18 @@ try {
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     assert.equal(requests.length, count, "Never guess the target to replace");
     await page.getByLabel(/Name to replace/).fill("Example");
-    response = { action: "answer", status: "supported", answer: "Answer ready", summary: { match_count: 1 }, rows: [] };
+    let releaseContinuation;
+    response = new Promise((resolve) => { releaseContinuation = resolve; });
     const continued = nextAsk();
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const continuationStarted = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/ask");
+    await page.getByLabel("Your answer to the follow-up").evaluate((el) => {
+      const form = el.form;
+      form.requestSubmit(); form.requestSubmit(); form.requestSubmit();
+    });
+    await continuationStarted;
+    await page.waitForTimeout(100);
+    assert.equal(requests.length, count + 1, "A continuation cannot spend the budget twice while in flight");
+    releaseContinuation({ action: "answer", status: "supported", answer: "Answer ready", summary: { match_count: 1 }, rows: [], query_budget: { used: 2, maximum: 3 } });
     await continued;
     assert.equal(requests.at(-1).question, original.replace("Example", "Jane Smith"));
     assert.equal(requests.at(-1).clarification_used, true);
@@ -245,6 +290,11 @@ try {
     await page.waitForFunction(() => ["#query-status", "#error-banner-message"].some((selector) => document.querySelector(selector)?.textContent.toLowerCase().includes("try again")));
     assert.match(await page.locator("#main-content").innerText(), /try again/i);
     assert.doesNotMatch(await page.locator("#main-content").innerText(), /private error/);
+    if (domain === "international") {
+      const events = await page.evaluate(() => window.__events.filter((event) => ["international_query_submitted", "international_query_error"].includes(event.name)));
+      assert.ok(events.some((event) => event.name === "international_query_error"));
+      assert.ok(events.every((event) => typeof event.data.question_length_bucket === "string" && !("question_length" in event.data)), "Question lengths must be bucketed in telemetry");
+    }
     assert.equal(await buttons.first().isVisible(), true);
     response = { action: "answer", status: "supported", answer: "Recovered answer", summary: { match_count: 1 }, rows: [] };
     const recovered = nextAsk();
@@ -268,6 +318,7 @@ try {
     assert.equal(requests.at(-1).continuation, undefined);
     events.push(...await page.evaluate(() => window.__events));
     const observable = JSON.stringify({ events, urls, logs });
+    assert.ok(!(await page.evaluate(() => window.__copied)).includes("secret"), "Citation must not contain continuation tokens");
     for (const secret of ["Jane Smith", "Jo Smith", original, "secret", ...corpus.filter((item) => ["D01", "D07", "I01", "I04"].includes(item.id)).map((item) => item.question)]) {
       assert.ok(!observable.includes(secret), "Questions, names and continuation tokens stay out of telemetry, URLs and logs");
     }

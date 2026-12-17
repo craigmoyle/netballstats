@@ -112,7 +112,7 @@ class Element {
   addEventListener() {}
   setAttribute() {}
 }
-async function render(raw) {
+async function render(raw, scope = "international") {
   const elements = new Map();
   const document = {
     getElementById(id) {
@@ -124,6 +124,7 @@ async function render(raw) {
   };
   let citation = "";
   let error;
+  const events = [];
   const renderWindow = {
     location: { href: "https://statsball.net/international/player/?player_id=1" },
     NetballStatsUI: {
@@ -131,26 +132,30 @@ async function render(raw) {
       showElementStatus: (_element, message, tone) => { if (tone === "error") error = message; },
       buildSurfaceCitationText: ({ segments }) => segments.join(" | "),
       updateSurfaceCitation: (_container, _text, value) => { citation = value; }
-    }
+    },
+    NetballStatsTelemetry: { bucketCount: () => "bucket", trackEvent: (...args) => events.push(args) }
   };
   vm.runInNewContext(await readFile("assets/player-shared.js", "utf8"), { window: renderWindow, document, URL });
-  vm.runInNewContext(await readFile("assets/international-player.js", "utf8"), { window: renderWindow, document });
+  vm.runInNewContext(await readFile(scope === "international" ? "assets/international-player.js" : "assets/player.js", "utf8"), { window: renderWindow, document });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(error, undefined);
-  return { elements, citation };
+  return { elements, citation, events };
 }
 const emptyRender = await render({ player: { player_id: 1, player_name: "No Record" }, stats: {
   games_played: [0], available: [], career: [], seasons: [], season_teams: []
 } });
 assert.match(emptyRender.elements.get("player-intro").textContent, /Season span unavailable · 0 games across 0 seasons/);
 assert.equal(emptyRender.elements.get("player-pillars").children[0].children[1].textContent, "Season span unavailable");
-assert.match(emptyRender.citation, /Season span unavailable/);
+assert.match(emptyRender.citation, /Season span unavailable · 0 games · 0 teams/);
+assert.equal(emptyRender.elements.get("player-marginalia").children[0].textContent, "0 verified matches in the international archive.");
 
 const populatedRender = await render(rawProfile);
 assert.match(populatedRender.elements.get("player-intro").textContent, /^2022–2025 dossier/);
 assert.match(populatedRender.citation, /2022–2025/);
 assert.equal(populatedRender.elements.get("summary-stats").textContent, "3");
 assert.equal(populatedRender.elements.get("summary-primary").textContent, "goalAttempts · 14");
+assert.equal(populatedRender.elements.get("player-marginalia").children[0].textContent, "6 verified matches in the international archive.");
+assert.match(populatedRender.elements.get("player-intro").textContent, /6 games across 4 seasons and 3 teams/);
 const cells = (row) => row.children.map((cell) => cell.textContent);
 assert.deepEqual(populatedRender.elements.get("career-stats-body").children.map(cells), [
   ["goals", "10", "3.33", "3"], ["goalAttempts", "14", "4.67", "3"], ["feeds", "6", "3", "2"]
@@ -161,4 +166,53 @@ assert.deepEqual(populatedRender.elements.get("season-stats-body").children.map(
   ["2023", "-", "1", "0", "-", "-"],
   ["2022", "-", "1", "-", "0", "-"]
 ]);
+const singleInternational = await render({ player: { player_id: 1, player_name: "One Season" }, stats: {
+  games_played: 1, career: [], seasons: {}, available: [],
+  season_teams: [{ season: 2026, squad_id: 11, squad_name: "Diamonds", games: 1 }]
+} });
+assert.equal(singleInternational.elements.get("player-intro").textContent, "2026 dossier · 1 game across 1 season and 1 team.");
+assert.match(singleInternational.citation, /2026 · 1 game · 1 team/);
+assert.equal(singleInternational.events[0][0], "international_player_profile_loaded");
+assert.deepEqual(Object.keys(singleInternational.events[0][1]).sort(), ["metric", "season_count_bucket", "stat_count_bucket", "team_count_bucket"]);
+assert.ok(!JSON.stringify(singleInternational.events).includes("One Season"));
+assert.equal(singleInternational.elements.get("player-pillars").children[0].children[1].textContent, "2026");
+assert.equal(singleInternational.elements.get("player-pillars").children[0].children[2].textContent, "1 season");
+assert.equal(singleInternational.elements.get("player-pillars").children[1].children[2].textContent, "1 team");
+assert.equal(singleInternational.elements.get("player-marginalia").children[0].textContent, "1 verified match in the international archive.");
+assert.equal(singleInternational.elements.get("season-stats-head").children[1].textContent, "Teams");
+assert.equal(singleInternational.elements.get("season-stats-body").children[0].children[1].dataset.label, "Teams");
+assert.doesNotMatch(singleInternational.elements.get("season-ledger-notes").textContent, /club/i);
+assert.equal(singleInternational.elements.get("summary-primary").textContent, "No career stats available");
+
+const domesticOne = await render({ player: { player_id: 42, player_name: "One Club" },
+  overview: { first_season: 2026, last_season: 2026, games_played: 1, seasons_played: 1, teams_played: 1, squad_names: ["Club"] },
+  season_summaries: [{ season: 2026, matches_played: 1, squad_names: ["Club"], stats: [] }]
+}, "domestic");
+assert.equal(domesticOne.elements.get("player-intro").textContent, "2026 dossier · 1 game across 1 season and 1 club.");
+assert.match(domesticOne.citation, /2026 · 1 game · 1 club/);
+assert.equal(domesticOne.events[0][0], "player_profile_loaded");
+assert.deepEqual(Object.keys(domesticOne.events[0][1]).sort(), ["metric", "season_count_bucket", "stat_count_bucket", "team_count_bucket"]);
+assert.ok(!JSON.stringify(domesticOne.events).includes("One Club"));
+assert.equal(domesticOne.elements.get("player-marginalia").children[0].textContent, "Peak workload: 1 game in 2026.");
+assert.equal(domesticOne.elements.get("season-stats-head").children[1].textContent, "Clubs");
+
+const missingDomestic = await render({ player: { player_id: 42, player_name: "Missing" } }, "domestic");
+assert.equal(missingDomestic.elements.get("player-intro").textContent, "Season span unavailable · game count unavailable · season count unavailable · club count unavailable.");
+assert.equal(missingDomestic.elements.get("summary-games").textContent, "-");
+assert.match(missingDomestic.citation, /game count unavailable/);
+assert.equal(missingDomestic.elements.get("player-pillars").children[2].children[1].textContent, "Unavailable");
+assert.equal(missingDomestic.elements.get("player-pillars").children[3].children[2].textContent, "No season data");
+
+const missingSeasonGames = await render({ player: { player_id: 42, player_name: "Missing games" },
+  overview: { first_season: 2026, last_season: null, games_played: 0, seasons_played: 1, teams_played: 0 },
+  season_summaries: [{ season: 2026, stats: [] }]
+}, "domestic");
+assert.equal(missingSeasonGames.elements.get("player-marginalia").children[0].textContent, "Peak workload unavailable.");
+assert.equal(missingSeasonGames.elements.get("season-stats-body").children[0].children[2].textContent, "-");
+assert.match(missingSeasonGames.elements.get("player-intro").textContent, /^Season span unavailable · 0 games across 1 season and 0 clubs/);
+
+const missingInternational = await render({ player: { player_id: 1, player_name: "Missing" }, stats: {} });
+assert.match(missingInternational.elements.get("player-intro").textContent, /game count unavailable/);
+assert.equal(missingInternational.elements.get("player-marginalia").children[0].textContent, "Verified match count unavailable.");
+
 console.log("International profile checks passed.");

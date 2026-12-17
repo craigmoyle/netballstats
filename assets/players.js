@@ -16,23 +16,28 @@ const {
 } = window.NetballStatsTelemetry || {};
 
 const state = {
-  players: null
+  players: null,
+  loading: false
 };
 
 const elements = {
   directoryStatus: document.getElementById("directory-status"),
+  directoryRetry: document.getElementById("directory-retry"),
   directoryTotal: document.getElementById("directory-total"),
   directorySummary: document.getElementById("directory-summary"),
   directoryResultsMeta: document.getElementById("directory-results-meta"),
   directorySearchInput: document.getElementById("directory-search-input"),
   directoryGrid: document.getElementById("directory-grid")
 };
+elements.retryButton = elements.directoryRetry.querySelector("button");
 
 function showStatus(message, tone = "neutral", options = {}) {
+  elements.directoryStatus.className = tone === "error" ? "error-banner" : "";
   showElementStatus(elements.directoryStatus, message, tone, options);
 }
 
 function showLoadingStatus(messages, kicker) {
+  elements.directoryStatus.className = "";
   showElementLoadingStatus(elements.directoryStatus, messages, kicker);
 }
 
@@ -111,6 +116,13 @@ function renderPlayers() {
 }
 
 async function initialise() {
+  if (state.loading) return;
+  state.loading = true;
+  elements.retryButton.disabled = true;
+  elements.directoryTotal.textContent = "Loading";
+  elements.directorySummary.textContent = "Loading player records.";
+  elements.directoryResultsMeta.textContent = "Loading players…";
+  elements.directoryGrid.replaceChildren();
   showLoadingStatus(DIRECTORY_LOADING_MESSAGES, "Loading directory");
 
   try {
@@ -124,16 +136,29 @@ async function initialise() {
       player_count_bucket: bucketCount(state.players.length, [0, 10, 25, 50, 100, 250, 500])
     });
     renderPlayers();
+    elements.directoryRetry.hidden = true;
     showStatus("Player directory ready.", "success", { kicker: "Profiles indexed", autoHideMs: 2200 });
   } catch (error) {
     elements.directoryTotal.textContent = "Unavailable";
     elements.directorySummary.textContent = "Directory size unavailable.";
-    showDirectoryError();
+    showDirectoryError(error);
+  } finally {
+    state.loading = false;
+    elements.retryButton.disabled = false;
   }
 }
 
-function showDirectoryError() {
-  showStatus("Unable to load players. Try again shortly.", "error", { kicker: "Directory unavailable" });
+function showDirectoryError(error) {
+  let message = "Unable to load players. Try again shortly.";
+  if (error.status === 429) {
+    const retryAfter = String(error.retryAfter ?? "").trim();
+    const seconds = /^\d+$/.test(retryAfter) ? Number(retryAfter) : Math.ceil((Date.parse(retryAfter) - Date.now()) / 1000);
+    message = Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 86400
+      ? `Too many requests. Wait ${seconds} second${seconds === 1 ? "" : "s"}, then retry.`
+      : "Too many requests. Wait a little, then retry.";
+  }
+  showStatus(message, "error", { kicker: "Directory unavailable" });
+  elements.directoryRetry.hidden = false;
   elements.directoryResultsMeta.textContent = "Player directory unavailable.";
   const empty = document.createElement("div");
   empty.className = "empty-state";
@@ -141,6 +166,12 @@ function showDirectoryError() {
   empty.textContent = "The player directory is unavailable. Try again shortly.";
   elements.directoryGrid.replaceChildren(empty);
 }
+
+elements.retryButton.addEventListener("click", () => {
+  if (state.loading) return;
+  if (document.activeElement === elements.retryButton) elements.directorySearchInput.focus();
+  void initialise();
+});
 
 elements.directorySearchInput.addEventListener("input", debounce(() => {
   if (state.players) renderPlayers();

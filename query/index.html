@@ -92,6 +92,7 @@
               <div class="query-input-row">
                 <textarea
                   id="question-input"
+                  class="query-form__input"
                   name="question"
                   maxlength="220"
                   placeholder="What was the Melbourne Vixens' highest match score in 2025?"
@@ -142,39 +143,13 @@
         </div>
       </section>
 
-      <section id="query-pulse-section" class="query-pulse reveal" aria-label="Query status strip" hidden>
-        <article class="query-pulse__item query-pulse__item--accent">
-          <span class="query-pulse__label">Question type</span>
-          <span id="summary-question-type" class="query-pulse__value">--</span>
-        </article>
-        <article class="query-pulse__item">
-          <span class="query-pulse__label">Matches found</span>
-          <span id="summary-match-count" class="query-pulse__value">--</span>
-        </article>
-        <article class="query-pulse__item">
-          <span class="query-pulse__label">Stat</span>
-          <span id="summary-stat" class="query-pulse__value">--</span>
-        </article>
-          <article class="query-pulse__item">
-            <span class="query-pulse__label">Status</span>
-            <span id="summary-status" class="query-pulse__value">Write a question</span>
-          </article>
-        </section>
-
       <section class="query-results-grid reveal">
-        <div id="query-citation" class="archive-citation" aria-label="Query citation" hidden>
-          <p id="query-citation-text" class="archive-citation__text muted"></p>
-          <button type="button" id="query-citation-copy" class="button button--ghost button--small">Copy citation</button>
-        </div>
-
         <section class="panel">
           <div class="answer-stage">
               <div class="answer-stage__card">
                 <h2 id="answer-headline" class="answer-stage__headline">Write a question to see the answer.</h2>
                 <p id="answer-meta" class="answer-stage__meta">Ask a question, then check the answer and rows below.</p>
               </div>
-
-            <div id="interpretation-grid" class="interpretation-grid" aria-label="Parsed interpretation"></div>
 
             <details id="query-help" class="query-help" hidden>
               <summary id="query-help-summary">Questions that work well</summary>
@@ -212,6 +187,39 @@
             </table>
           </div>
         </section>
+
+        <details id="query-interpretation" class="query-help" hidden>
+          <summary>How the question was interpreted</summary>
+          <section id="query-pulse-section" class="query-pulse" aria-label="Query status strip" hidden>
+            <article class="query-pulse__item query-pulse__item--accent">
+              <span class="query-pulse__label">Question type</span>
+              <span id="summary-question-type" class="query-pulse__value">--</span>
+            </article>
+            <article class="query-pulse__item">
+              <span class="query-pulse__label">Matches found</span>
+              <span id="summary-match-count" class="query-pulse__value">--</span>
+            </article>
+            <article class="query-pulse__item">
+              <span class="query-pulse__label">Stat</span>
+              <span id="summary-stat" class="query-pulse__value">--</span>
+            </article>
+            <article class="query-pulse__item">
+              <span class="query-pulse__label">Status</span>
+              <span id="summary-status" class="query-pulse__value">Write a question</span>
+            </article>
+          </section>
+          <div id="interpretation-grid" class="interpretation-grid" aria-label="Parsed interpretation"></div>
+        </details>
+
+        <div id="query-citation" hidden>
+          <details class="query-help">
+            <summary>Citation</summary>
+            <div class="archive-citation">
+              <p id="query-citation-text" class="archive-citation__text muted"></p>
+              <button type="button" id="query-citation-copy" class="button button--ghost button--small">Copy citation</button>
+            </div>
+          </details>
+        </div>
       </section>
     </main>
 

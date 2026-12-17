@@ -21,6 +21,8 @@ colors:
   shadow-lift: "#00000038"
   shadow-aside: "#00000033"
   light-teal-wash: "#1a8a7a"
+  light-teal-readable: "#11665c"
+  light-active-ink: "#794812"
   light-amber-wash: "#b87020"
   light-warm-border: "#825a1e"
   light-paper-wash: "#fffaf2"
@@ -155,6 +157,8 @@ Documented rgba literals used in `[data-theme="light"]` panel washes. Prefer `co
 | Token | Hex anchor | Typical use |
 |---|---|---|
 | **Light teal wash** | `#1a8a7a` at 4–5% | Primary panel gradient accents |
+| **Readable teal** | `#11665c` | Light-theme eyebrows and status labels |
+| **Active navigation ink** | `#794812` | Light-theme active navigation text |
 | **Light amber wash** | `#b87020` at 6% | Secondary panel gradient accents |
 | **Warm border tint** | `#825a1e` at 12–18% | Card and chip borders on paper ground |
 | **Paper highlight** | `#fffaf2` at 72–92% | Summary card gradient tops |
@@ -243,7 +247,7 @@ The primary content surface.
 - **Error:** Border shifts to Danger Soft via status-banner tone system.
 
 ### Navigation
-- **Style:** Horizontal scrolling pill list, `overflow-x: auto; scrollbar-width: none` on mid-screen widths (641–1240px) to handle many items without wrapping.
+- **Style:** Pill links wrap at intermediate widths so the specialist menu remains visible. On phones, secondary domestic destinations sit in a keyboard-accessible “More pages” disclosure; without JavaScript, the links remain in the navigation.
 - **Default:** Faded Byline text, near-transparent fill, subtle text-tinted border.
 - **Hover:** Slightly brighter fill, Paper Proof text.
 - **Active:** Amber tinted fill (`color-mix(in srgb, var(--accent) 18%, transparent)`), amber-strong border, amber-strong text.

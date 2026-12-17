@@ -36,12 +36,12 @@
           <span class="page-nav__divider" aria-hidden="true"></span>
           <a class="page-nav__link" href="/">Archive</a>
           <a class="page-nav__link" href="/players/" aria-current="page">Players</a>
-          <a class="page-nav__link" href="/query/">Ask</a>
+          <a class="page-nav__link" href="/query/">Ask the stats</a>
           <a class="page-nav__link" href="/compare/">Compare</a>
-          <a class="page-nav__link" href="/round/">Latest round</a>
-          <a class="page-nav__link" href="/round-preview/">Next round</a>
+          <a class="page-nav__link" href="/round/">Round recap</a>
+          <a class="page-nav__link" href="/round-preview/">Round preview</a>
                   <details class="page-nav__more">
-          <summary class="page-nav__more-summary">Research desk</summary>
+          <summary class="page-nav__more-summary">More tools</summary>
           <div class="page-nav__more-menu" role="group" aria-label="Specialist archive tools">
             <a class="page-nav__link" href="/league-composition/"><span class="page-nav__link-label">Composition</span><small class="page-nav__link-hint">Youth, age, and import share</small></a>
             <a class="page-nav__link" href="/scoreflow/"><span class="page-nav__link-label">Scoreflow</span><small class="page-nav__link-hint">Comebacks and score control</small></a>
@@ -116,7 +116,7 @@
             <span id="summary-teams" class="summary-card__value"></span>
           </article>
           <article class="summary-card">
-            <span class="summary-card__label">Tracked stats</span>
+            <span class="summary-card__label">Displayed career stats</span>
             <span id="summary-stats" class="summary-card__value"></span>
           </article>
           <article class="summary-card">
@@ -136,11 +136,11 @@
             <div class="panel__heading">
               <p class="panel__eyebrow">Career frame</p>
               <h2>Career totals</h2>
-              <p class="panel__lead">Use the totals table for the all-time record. The dossier notes alongside call out the shape of the career without forcing you to read every row first.</p>
+              <p class="panel__lead">Selected career totals and per-game averages across recorded seasons.</p>
             </div>
             <div class="table-wrapper table-wrapper--spotlight">
               <table class="stack-table" aria-describedby="career-stats-caption">
-                <caption id="career-stats-caption" class="table-caption">Career totals and per-game averages.</caption>
+                <caption id="career-stats-caption" class="table-caption">Selected career totals and per-game averages.</caption>
                 <thead>
                   <tr>
                     <th scope="col">Stat</th>
@@ -164,7 +164,7 @@
         <div class="player-toolbar">
           <div class="panel__heading">
             <p class="panel__eyebrow">Season by season</p>
-            <h2>Season ledger</h2>
+            <h2 id="season-ledger-heading">Season ledger</h2>
             <p class="panel__lead">Read totals first, then switch to average per game when you want a fairer season-to-season comparison.</p>
             <p id="season-ledger-notes" class="season-ledger__notes">Loading season context…</p>
           </div>
@@ -173,7 +173,7 @@
             <button type="button" class="button button--small button--ghost" data-metric="average" aria-pressed="false">Avg/game</button>
           </div>
         </div>
-        <div class="table-wrapper">
+        <div class="table-wrapper" role="region" aria-labelledby="season-ledger-heading" tabindex="0">
           <table class="season-table stack-table stack-table--season" aria-describedby="season-table-caption">
             <caption id="season-table-caption" class="table-caption">Season totals for key stats.</caption>
             <thead>
