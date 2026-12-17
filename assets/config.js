@@ -1144,6 +1144,9 @@
       nav.addEventListener("click", (event) => {
         const link = event.target.closest(".page-nav__mode-link[data-site-mode-target]");
         if (!link) {
+          if (event.target.closest(".page-nav__mode-link") && navRouteForPath(window.location.pathname) === "/changelog/") {
+            event.preventDefault();
+          }
           return;
         }
 
