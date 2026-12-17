@@ -73,9 +73,9 @@ cat << 'EOF' > /tmp/branch_protection.json
   "required_status_checks": {
     "strict": true,
     "contexts": [
-      "CI / frontend",
-      "CI / postgres-contract-and-browser",
-      "Scan container image / scan"
+      "frontend",
+      "postgres-contract-and-browser",
+      "scan"
     ]
   },
   "enforce_admins": false,
