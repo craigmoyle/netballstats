@@ -3,6 +3,11 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 
 const source = await readFile(new URL('../assets/player-shared.js', import.meta.url), 'utf8');
+for (const path of ['../player/index.html', '../international/player/index.html']) {
+  const html = await readFile(new URL(path, import.meta.url), 'utf8');
+  assert.match(html, /Displayed career stats/);
+  assert.match(html, /Selected career totals and per-game averages/);
+}
 const window = { location: { href: 'https://statsball.net/player/42/' } };
 vm.runInNewContext(source, { window, URL, Map, Set, Math, Number, String, Array, Object });
 const shared = window.NetballPlayerShared;
@@ -55,5 +60,17 @@ assert.deepEqual([...shared.selectedSeasonStats(domestic)], ['goal1', 'attempts1
 assert.deepEqual(Array.from(domestic.careerStats, (row) => row.stat), ['goal1', 'attempts1']);
 assert.equal(domestic.careerStats[0].total, 12);
 assert.equal(domestic.careerStats[1].total, 15);
+
+const playerHtml = await readFile(new URL('../player/index.html', import.meta.url), 'utf8');
+const directoryHtml = await readFile(new URL('../players/index.html', import.meta.url), 'utf8');
+const navigation = (html) => html.match(/<nav class="page-nav"[\s\S]*?<\/nav>/)[0];
+const navLinks = (html) => [...navigation(html).matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)]
+  .map(([, href, content]) => [href, content.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()]);
+assert.deepEqual(navLinks(playerHtml), navLinks(directoryHtml));
+assert.match(navigation(playerHtml), /href="\/players\/" aria-current="page"/);
+assert.match(navigation(playerHtml), /<details class="page-nav__more">[\s\S]*<summary class="page-nav__more-summary">More tools<\/summary>/);
+for (const path of ['/', '/international/', '/players/', '/query/', '/compare/', '/round/', '/round-preview/', '/league-composition/', '/scoreflow/', '/home-court-advantage/', '/nwar/']) {
+  assert.ok(navigation(playerHtml).includes(`href="${path}"`), `Missing navigation destination ${path}`);
+}
 
 console.log('Player shared helper checks passed');

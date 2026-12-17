@@ -84,18 +84,61 @@ try {
   assert.equal(requests.filter((url) => new URL(url).pathname === "/api/players").length, 1);
 
   await page.unroute("**/api/**");
-  await page.route("**/api/**", (route) => new URL(route.request().url()).pathname === "/api/players"
-    ? route.fulfill({ status: 500, json: { error: "private database detail" } })
-    : route.fulfill({ json: {} }));
+  let attempt = 0, releaseRetry;
+  const retryReady = new Promise((resolve) => { releaseRetry = resolve; });
+  await page.route("**/api/**", async (route) => {
+    if (new URL(route.request().url()).pathname !== "/api/players") return route.fulfill({ json: {} });
+    attempt++;
+    if (attempt === 1) return route.fulfill({ status: 500, json: { error: "private database detail" } });
+    if (attempt === 2) return route.fulfill({ status: 429, headers: { "Retry-After": "12" }, json: { error: "private rate detail" } });
+    await retryReady;
+    return route.fulfill({ json: { data: players } });
+  });
   await page.goto(`http://127.0.0.1:${server.address().port}/players/`, { waitUntil: "networkidle" });
   await page.getByText("Player directory unavailable.").waitFor();
   assert.equal(await page.getByText("private database detail").count(), 0);
   const failedRequestCount = requests.length;
-  await input.fill("private search");
+  await input.fill("alex o-neil");
   await page.waitForTimeout(200);
   assert.equal(requests.length, failedRequestCount);
   assert.equal(await input.evaluate((el) => document.activeElement === el), true);
-  await page.getByText("Player directory unavailable.").waitFor();
+  const retry = page.getByRole("button", { name: /retry/i });
+  await retry.focus();
+  await page.keyboard.press("Enter");
+  await page.getByText(/too many requests/i).first().waitFor();
+  assert.match(await page.locator("#directory-status").innerText(), /12 seconds/i);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const boxes = await page.evaluate(() => {
+      const rect = (selector) => {
+        const box = document.querySelector(selector).getBoundingClientRect();
+        return { top: box.top, bottom: box.bottom, left: box.left, right: box.right };
+      };
+      return { status: rect("#directory-status"), retry: rect("#directory-retry button"), heading: rect(".panel__heading"), input: rect("#directory-search-input"), width: document.documentElement.scrollWidth };
+    });
+    assert.ok(boxes.status.bottom <= boxes.retry.top && boxes.retry.bottom <= boxes.heading.top && boxes.heading.bottom <= boxes.input.top, `Recovery controls must not overlap at ${width}px`);
+    assert.ok(boxes.status.left >= 0 && boxes.status.right <= width && boxes.width <= width, `Recovery status must fit at ${width}px`);
+  }
+  assert.equal(attempt, 2);
+  assert.equal(await input.inputValue(), "alex o-neil");
+  assert.equal(await page.getByText("private rate detail").count(), 0);
+  await retry.focus();
+  await page.keyboard.press("Space");
+  await page.waitForFunction(() => document.querySelector('#directory-retry button')?.disabled);
+  assert.equal(await page.locator("#directory-total").textContent(), "Loading");
+  assert.equal(await page.locator("#directory-results-meta").textContent(), "Loading players…");
+  await retry.evaluate((button) => { button.click(); button.click(); });
+  await page.waitForTimeout(200);
+  assert.equal(attempt, 3, "Repeated activation cannot overlap retries");
+  assert.equal(await input.inputValue(), "alex o-neil");
+  await input.fill("Tahlia");
+  releaseRetry();
+  await page.getByRole("heading", { name: "Tahlia Turner" }).waitFor();
+  await page.getByText('1 players match "Tahlia".').waitFor();
+  assert.equal(await input.evaluate((el) => document.activeElement === el), true);
+  assert.equal(await retry.count(), 0);
+  assert.equal(attempt, 3, "Retry success must not trigger extra requests");
+  assert.ok(!JSON.stringify([requests, await page.evaluate(() => window.__directoryEvents)]).includes("alex o-neil"));
   assert.deepEqual(errors, []);
   console.log("Player directory browser checks passed.");
 } finally {

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { runInNewContext } from 'node:vm';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'netball-static-build-'));
@@ -72,6 +73,7 @@ try {
   const international = await readFile(path.join(tempRoot, 'dist/assets', internationalName), 'utf8');
 
   assert.match(core, /\.player-dossier__pillars/);
+  assert.match(core, /\[data-theme=light\] \.round-preview-card\s*\{/, 'Round preview light-theme cards must remain in shared CSS');
   assert.doesNotMatch(core, /\.query-board\b|\.tabbed-panel__tabs\b/);
   assert.match(query, /\.query-board\b/);
   assert.match(query, /#query-builder-modal/);
@@ -101,6 +103,54 @@ try {
     configContent.includes(`/assets/${chartsName}`),
     'Dynamic charts loader must use the charts content fingerprint'
   );
+  const context = {
+    window: { location: { hostname: 'example.com', href: 'https://example.com/' }, setTimeout, clearTimeout },
+    document: { addEventListener() {} }, URL, AbortController
+  };
+  runInNewContext(configContent, context);
+  const resolveCharts = context.window.NetballStatsUI.resolveChartsScriptUrl;
+  const sourceContext = { ...context, window: { ...context.window } };
+  runInNewContext(await readFile(path.join(tempRoot, 'assets/config.js'), 'utf8'), sourceContext);
+  const resolveSource = sourceContext.window.NetballStatsUI.resolveChartsScriptUrl;
+  assert.equal(resolveSource([]), '/assets/charts.js');
+  assert.equal(resolveSource(['https://example.com/assets/app.js?x=1']), 'https://example.com/assets/charts.js?x=1');
+  assert.equal(resolveSource(['https://example.com/assets/config.1234567890.js']), 'https://example.com/assets/charts.1234567890.js');
+
+  const ui = context.window.NetballStatsUI;
+  const privateInput = 'private search text';
+  context.fetch = async () => new Response(JSON.stringify({ error: ['Slow down.', 'Try again.'], code: 'rate_limit', continuation: 'token' }), {
+    status: 429, headers: { 'Retry-After': '12' }
+  });
+  await assert.rejects(ui.fetchJson('/players', { search: privateInput }), (error) => {
+    assert.equal(error.message, 'Slow down. Try again.');
+    assert.equal(error.status, 429);
+    assert.equal(error.retryAfter, '12');
+    assert.equal(error.code, 'rate_limit');
+    assert.equal(error.continuation, 'token');
+    assert.ok(!JSON.stringify(error).includes(privateInput));
+    assert.ok(!error.message.includes(privateInput));
+    return true;
+  });
+  context.fetch = async () => new Response('not json', { status: 503 });
+  await assert.rejects(ui.postJson('/players', { search: privateInput }), (error) => {
+    assert.equal(error.message, 'Unexpected server response.');
+    assert.equal(error.status, 503);
+    assert.equal(error.retryAfter, null);
+    assert.ok(!JSON.stringify(error).includes(privateInput));
+    return true;
+  });
+  context.fetch = async () => new Response('{}', { status: 500, headers: { 'Retry-After': 'Wed, 21 Oct 2030 07:28:00 GMT' } });
+  await assert.rejects(ui.fetchJson('/players'), (error) => error.message === 'Request failed with status 500.' && error.status === 500 && error.retryAfter === 'Wed, 21 Oct 2030 07:28:00 GMT');
+  context.fetch = async () => { const error = new Error('aborted'); error.name = 'AbortError'; throw error; };
+  await assert.rejects(ui.fetchJson('/players'), (error) => error.message === 'The request timed out.' && error.status === undefined);
+  const networkError = new Error('Network failed');
+  context.fetch = async () => { throw networkError; };
+  await assert.rejects(ui.fetchJson('/players'), (error) => error === networkError);
+  context.fetch = async () => new Response('{"data":[1]}', { status: 200 });
+  assert.equal((await ui.fetchJson('/players')).data[0], 1);
+  assert.equal(resolveCharts([`https://example.com/assets/${assetName(appHtml, 'app')}`]), `/assets/${chartsName}`,
+    'The built resolver must return the actual charts fingerprint, not the page fingerprint');
+  assert.equal(resolveCharts([]), `/assets/${chartsName}`);
 
   await appendFile(path.join(tempRoot, 'assets/player.js'), '\nwindow.__PLAYER_FINGERPRINT_PROBE__ = true;\n');
   build();
@@ -110,6 +160,16 @@ try {
   assert.notEqual(changedPlayerName, playerAsset.filename, 'Changing one asset must invalidate that asset fingerprint');
   assert.equal(unchangedSharedName, sharedAsset.filename, 'Changing player.js must not invalidate shared.js');
   assert.equal(assetName(await readFile(path.join(tempRoot, 'dist/index.html'), 'utf8'), 'styles'), coreName);
+
+  await appendFile(path.join(tempRoot, 'assets/charts.js'), '\nwindow.__CHARTS_FINGERPRINT_PROBE__ = true;\n');
+  build();
+  const changedChartsName = (await readdir(path.join(tempRoot, 'dist/assets'))).find((name) => /^charts\.[a-f0-9]{10}\.js$/.test(name));
+  const changedConfig = await fingerprintedFile('config.js', 'index.html');
+  assert.notEqual(changedChartsName, chartsName);
+  assert.notEqual(changedConfig.filename, configName, 'Changing charts must invalidate the config fingerprint');
+  const changedContext = { ...context, window: { ...context.window, NetballStatsUI: undefined } };
+  runInNewContext(changedConfig.content.toString('utf8'), changedContext);
+  assert.equal(changedContext.window.NetballStatsUI.resolveChartsScriptUrl([]), `/assets/${changedChartsName}`);
 
   console.log('Static build output checks passed');
 } finally {

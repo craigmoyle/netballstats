@@ -488,6 +488,8 @@
       if (!response.ok) {
         const message = Array.isArray(payload.error) ? payload.error.join(" ") : payload.error;
         const error = new Error(message || `Request failed with status ${response.status}.`);
+        error.status = response.status;
+        error.retryAfter = response.headers?.get("Retry-After") ?? null;
         if (typeof payload.continuation === "string") error.continuation = payload.continuation;
         if (typeof payload.code === "string") error.code = payload.code;
         throw error;
@@ -1025,7 +1027,6 @@
   }
 
   function setChangelogNavMode(nav, mode) {
-    prepareChangelogNav(nav);
     const domesticLinks = nav.querySelector('[data-site-mode-links="domestic"]');
     const internationalLinks = nav.querySelector('[data-site-mode-links="international"]');
     if (!domesticLinks || !internationalLinks) {
@@ -1053,8 +1054,10 @@
       persistSiteMode(routeMode);
     }
 
-    prepareChangelogNav(nav);
-    setChangelogNavMode(nav, activeMode);
+    if (currentRoute === "/changelog/") {
+      prepareChangelogNav(nav);
+      setChangelogNavMode(nav, activeMode);
+    }
 
     document.documentElement.dataset.siteMode = activeMode;
     nav.dataset.siteMode = activeMode;
@@ -1065,11 +1068,14 @@
 
     nav.querySelectorAll(".page-nav__mode-link").forEach((link) => {
       const href = link.getAttribute("href") || "";
-      let linkMode = "domestic";
-      try {
-        linkMode = getSiteMode(new URL(href, window.location.origin).pathname);
-      } catch (_) {}
-
+      if (!link.dataset.siteMode) {
+        try {
+          link.dataset.siteMode = getSiteMode(new URL(href, window.location.origin).pathname);
+        } catch (_) {
+          link.dataset.siteMode = "domestic";
+        }
+      }
+      const linkMode = link.dataset.siteMode;
       const isActive = linkMode === activeMode;
       link.classList.toggle("page-nav__mode-link--active", isActive);
       if (isActive) {
@@ -1194,6 +1200,66 @@
       details.open = isMoreRoute;
       details.classList.toggle("page-nav__more--active", isMoreRoute);
     });
+    root.querySelectorAll(".page-nav__pages").forEach(updateMobilePagesLabel);
+  }
+
+  function updateMobilePagesLabel(details) {
+    const current = details.querySelector('[aria-current="page"]');
+    const label = current?.querySelector(".page-nav__link-label") || current;
+    const summary = details.querySelector(":scope > summary");
+    summary.textContent = label ? `More pages · ${cleanLabel(label.textContent)}` : "More pages";
+    if (label) {
+      const suffix = document.createElement("span");
+      suffix.className = "sr-only";
+      suffix.textContent = " (current page)";
+      summary.appendChild(suffix);
+    }
+    details.classList.toggle("page-nav__more--active", Boolean(current));
+  }
+
+  function initMobileNavigation(root = document) {
+    const nav = root.querySelector(".page-nav");
+    if (!nav || nav.dataset.mobileNavInit === "true") return;
+    nav.dataset.mobileNavInit = "true";
+    const media = window.matchMedia("(max-width: 640px)");
+    const container = nav.querySelector('[data-site-mode-links="domestic"]') || nav;
+    const secondary = [...container.children].filter((element) =>
+      element.matches('.page-nav__more, .page-nav__link[href="/round/"], .page-nav__link[href="/round-preview/"]')
+    );
+    let pages;
+    const update = () => {
+      const focused = document.activeElement;
+      if (media.matches && secondary.length && !pages) {
+        pages = document.createElement("details");
+        pages.className = "page-nav__pages";
+        const summary = document.createElement("summary");
+        summary.className = "page-nav__more-summary";
+        const menu = document.createElement("div");
+        menu.className = "page-nav__pages-menu";
+        container.insertBefore(pages, secondary[0]);
+        pages.append(summary, menu);
+        secondary.forEach((element) => menu.appendChild(element));
+        if (secondary.some((element) => element.contains(focused))) pages.open = true;
+        updateMobilePagesLabel(pages);
+        if (pages.open) focused.focus();
+      } else if (!media.matches && pages) {
+        const restore = pages.contains(focused) ? (focused === pages.firstElementChild ? secondary[0] : focused) : null;
+        secondary.forEach((element) => pages.before(element));
+        pages.remove();
+        pages = null;
+        restore?.focus();
+      }
+    };
+    update();
+    media.addEventListener("change", update);
+    nav.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      const details = event.target.closest("details[open]");
+      if (!details || !nav.contains(details)) return;
+      event.preventDefault();
+      details.open = false;
+      details.querySelector(":scope > summary")?.focus();
+    });
   }
 
   function clearEmptyTableState(tableBody) {
@@ -1240,11 +1306,11 @@
 
   const BUILD_CHARTS_URL = "__CHARTS_ASSET_URL__";
 
-  // Derive the charts bundle from the build manifest, with source-mode fallbacks.
-  // or from another /assets/ fingerprint. Absolute fallback for local unhashed builds.
+  // Use the build manifest URL, or derive a source-mode fallback from script URLs.
   // Optional scriptSources array supports verification without a DOM.
   function resolveChartsScriptUrl(scriptSources) {
-    if (BUILD_CHARTS_URL && !BUILD_CHARTS_URL.includes("__CHARTS_ASSET_URL__")) {
+    // Build URLs are root-relative; the unreplaced source token is not.
+    if (BUILD_CHARTS_URL.startsWith("/")) {
       return BUILD_CHARTS_URL;
     }
 
@@ -1325,7 +1391,7 @@
     for (let index = 1; index <= 8; index += 1) {
       const value = style.getPropertyValue(`--chart-palette-${index}`).trim();
       if (value) {
-        palette.push(value);
+        palette.push(`var(--chart-palette-${index}, ${value})`);
       }
     }
 
@@ -2258,6 +2324,7 @@
   document.addEventListener("DOMContentLoaded", () => {
     initSiteModeNav();
     markCurrentNavLinks();
+    initMobileNavigation();
     document.querySelectorAll(".stack-table").forEach((table) => {
       syncResponsiveTable(table);
     });

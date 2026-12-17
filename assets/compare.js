@@ -47,6 +47,7 @@ const {
 
 let chartsModule = null;
 let chartsModulePromise = null;
+let comparisonChartGeneration = 0;
 
 function loadChartsModule() {
   if (chartsModule) {
@@ -83,10 +84,11 @@ function clearChart(container, message) {
   setChartPlaceholder(container, message);
 }
 
-const CHARTS_LOAD_ERROR_MESSAGE = "Charts couldn't load. Refresh the page and try again.";
+const CHARTS_LOAD_ERROR_MESSAGE = "Chart unavailable. See the season table below.";
 
-function runWithCharts(run, errorContainers = []) {
-  return loadChartsModule().then(run).catch((error) => {
+function runWithCharts(run, errorContainers = [], isCurrent = () => true) {
+  return loadChartsModule().then((charts) => { if (isCurrent()) run(charts); }).catch((error) => {
+    if (!isCurrent()) return;
     const targets = (Array.isArray(errorContainers) ? errorContainers : [errorContainers]).filter(Boolean);
     targets.forEach((container) => clearChart(container, CHARTS_LOAD_ERROR_MESSAGE));
     if (typeof console !== "undefined" && typeof console.error === "function") {
@@ -312,6 +314,7 @@ function renderEmptyTable(message) {
 }
 
 function clearComparison(message) {
+  comparisonChartGeneration += 1;
   clearChart(elements.compareChart, message);
   renderEmptyTable(message);
   elements.compareResultsMeta.textContent = message;
@@ -1043,6 +1046,7 @@ async function fetchTeamComparisonRows() {
 }
 
 function renderComparisonChart(rows, entities) {
+  const generation = ++comparisonChartGeneration;
   void runWithCharts(({ renderTrendChart }) => {
     renderTrendChart(elements.compareChart, rows, {
       ariaLabel: `${state.mode === "players" ? "Player" : "Team"} comparison trend chart for ${currentStatLabel()}`,
@@ -1056,7 +1060,7 @@ function renderComparisonChart(rows, entities) {
         return entity?.colour || row.colour || fallbackColour(index);
       }
     });
-  }, elements.compareChart);
+  }, elements.compareChart, () => generation === comparisonChartGeneration);
 }
 
 function createEntityHeaderContent(entity) {

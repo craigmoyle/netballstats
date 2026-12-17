@@ -47,7 +47,7 @@ function normaliseInternationalProfile(profile, helpers) {
       lastSeason: seasons.length ? Math.max(...seasons.map((season) => season.season)) : null,
       seasons: seasons.length,
       teams: teamCount,
-      games: profile.stats?.games_played || 0,
+      games: profile.stats?.games_played ?? null,
       squadNames
     },
     availableStats: profile.stats?.available || [],
@@ -61,7 +61,7 @@ PlayerShared.mountPlayerDossier({
   scope: "international",
   endpoint: "/international/player-profile",
   recordLabel: "International record",
-  groupNoun: "teams",
+  groupNoun: "team",
   groupLabel: "Teams",
   loadingMessages: [
     "Loading international player record…",
@@ -72,9 +72,9 @@ PlayerShared.mountPlayerDossier({
   readyMessage: "International player profile ready.",
   errorMessage: "Unable to load the international player profile.",
   normaliseProfile: normaliseInternationalProfile,
-  buildNotes(profile, topCareerStat, { formatNumber, formatStatLabel }) {
+  buildNotes(profile, topCareerStat, { countLabel, formatNumber, formatStatLabel }) {
     return [
-      `${formatNumber(profile.overview.games)} verified matches in the international archive.`,
+      profile.overview.games == null ? "Verified match count unavailable." : `${countLabel(profile.overview.games, "verified match", "verified matches")} in the international archive.`,
       topCareerStat ? `Signature total: ${formatNumber(topCareerStat.total)} ${formatStatLabel(topCareerStat.stat).toLowerCase()}.` : "Signature total unavailable.",
       profile.overview.squadNames.length ? `Represented: ${profile.overview.squadNames.join(" / ")}.` : "Teams represented unavailable."
     ];

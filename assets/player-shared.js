@@ -144,6 +144,17 @@
       playerCitationCopy: document.getElementById("player-citation-copy")
     };
 
+    function seasonSpan(overview) {
+      if (!overview.firstSeason || !overview.lastSeason) return "Season span unavailable";
+      return String(overview.firstSeason) === String(overview.lastSeason)
+        ? `${overview.firstSeason}`
+        : `${overview.firstSeason}–${overview.lastSeason}`;
+    }
+
+    function countLabel(value, noun, plural = `${noun}s`) {
+      return value == null ? `${noun} count unavailable` : `${formatNumber(value)} ${Number(value) === 1 ? noun : plural}`;
+    }
+
     function showStatus(message, tone = "neutral", options = {}) {
       showElementStatus(elements.playerStatus, message, tone, options);
     }
@@ -214,6 +225,7 @@
         cell.className = "season-table__stat-head";
         cell.textContent = stat ? formatStatAbbrev(stat) : "Gms";
         cell.title = stat ? formatStatLabel(stat) : "Games";
+        cell.setAttribute("aria-label", cell.title);
         elements.seasonStatsHead.appendChild(cell);
       }
 
@@ -270,16 +282,16 @@
       return [
         {
           label: "Career span",
-          value: overview.firstSeason && overview.lastSeason ? `${overview.firstSeason}–${overview.lastSeason}` : "Season span unavailable",
-          note: `${formatNumber(overview.seasons)} seasons`
+          value: seasonSpan(overview),
+          note: countLabel(overview.seasons, "season")
         },
-        { label: "Games", value: formatNumber(overview.games), note: `${formatNumber(overview.teams)} ${config.groupNoun || "clubs"}` },
+        { label: "Games", value: formatNumber(overview.games), note: countLabel(overview.teams, config.groupNoun || "club") },
         {
           label: "Primary record",
-          value: topCareerStat ? formatNumber(topCareerStat.total) : "--",
-          note: topCareerStat ? formatStatLabel(topCareerStat.stat) : "No primary stat"
+          value: topCareerStat ? formatNumber(topCareerStat.total) : "Unavailable",
+          note: topCareerStat ? formatStatLabel(topCareerStat.stat) : "No career stats available"
         },
-        { label: "Latest season", value: overview.lastSeason ? `${overview.lastSeason}` : "--", note: "Archive dossier" }
+        { label: "Latest season", value: overview.lastSeason ? `${overview.lastSeason}` : "Unavailable", note: overview.lastSeason ? "Archive dossier" : "No season data" }
       ];
     }
 
@@ -307,7 +319,7 @@
     }
 
     function renderDossierNotes(profile, topCareerStat) {
-      const notes = config.buildNotes(profile, topCareerStat, { formatNumber, formatStatLabel });
+      const notes = config.buildNotes(profile, topCareerStat, { countLabel, formatNumber, formatStatLabel });
       renderListItems(elements.playerMarginalia, notes, (noteText) => {
         const item = document.createElement("li");
         item.textContent = noteText;
@@ -322,14 +334,11 @@
     function buildCitationText(profile = state.profile) {
       if (!profile) return "";
       const { overview } = profile;
-      const seasonSpan = overview.firstSeason && overview.lastSeason
-        ? `${overview.firstSeason}–${overview.lastSeason}`
-        : "Season span unavailable";
       return buildSurfaceCitationText({
         scope: config.scope,
         segments: [
           `Player dossier: ${profile.name}`,
-          `${seasonSpan} · ${formatNumber(overview.games)} games · ${formatNumber(overview.teams)} ${config.groupNoun || "clubs"}`,
+          `${seasonSpan(overview)} · ${countLabel(overview.games, "game")} · ${countLabel(overview.teams, config.groupNoun || "club")}`,
           overview.squadNames.length ? `${config.groupLabel || "Clubs"}: ${overview.squadNames.join(", ")}` : "",
           metricLabel()
         ]
@@ -348,7 +357,7 @@
     function updateLedgerNotes() {
       elements.seasonLedgerNotes.textContent = state.metric === "average"
         ? "Per-game view keeps season shifts readable while the ledger preserves the full table."
-        : "Use the ledger to scan peaks, club changes, and long-run consistency.";
+        : `Use the ledger to scan peaks, ${config.groupNoun || "club"} changes, and long-run consistency.`;
     }
 
     function setMetric(nextMetric) {
@@ -373,17 +382,19 @@
       elements.playerHero.hidden = false;
       elements.playerName.textContent = profile.name;
       elements.playerSubtitle.textContent = `${config.recordLabel} ${profile.playerId ?? ""}`.trim();
-      const seasonSpan = profile.overview.firstSeason && profile.overview.lastSeason
-        ? `${profile.overview.firstSeason}–${profile.overview.lastSeason} dossier`
-        : "Season span unavailable";
-      elements.playerIntro.textContent = `${seasonSpan} · ${formatNumber(profile.overview.games)} games across ${formatNumber(profile.overview.seasons)} seasons and ${formatNumber(profile.overview.teams)} ${config.groupNoun || "clubs"}.`;
+      const { overview } = profile;
+      const span = seasonSpan(overview);
+      const counts = [countLabel(overview.games, "game"), countLabel(overview.seasons, "season"), countLabel(overview.teams, config.groupNoun || "club")];
+      elements.playerIntro.textContent = overview.games == null || overview.seasons == null || overview.teams == null
+        ? `${span} · ${counts.join(" · ")}.`
+        : `${span === "Season span unavailable" ? span : `${span} dossier`} · ${counts[0]} across ${counts[1]} and ${counts[2]}.`;
       elements.summaryGames.textContent = formatNumber(profile.overview.games);
       elements.summarySeasons.textContent = formatNumber(profile.overview.seasons);
       elements.summaryTeams.textContent = formatNumber(profile.overview.teams);
       elements.summaryStats.textContent = formatNumber(profile.careerStats.length);
       elements.summaryPrimary.textContent = topCareerStat
         ? `${formatStatLabel(topCareerStat.stat)} · ${formatNumber(topCareerStat.total)}`
-        : "No totals yet";
+        : "No career stats available";
       elements.playerSummaryBand.hidden = false;
       elements.playerDossierBody.hidden = false;
       renderSquads(profile.overview.squadNames);

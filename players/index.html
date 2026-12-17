@@ -70,7 +70,10 @@
 
     <main id="main-content" class="page-shell page-main">
       <section class="panel reveal">
-        <div id="directory-status" class="status-banner" role="status" aria-live="polite" hidden></div>
+        <p id="directory-status" role="status" aria-live="polite" hidden></p>
+        <div id="directory-retry" hidden>
+          <button type="button" class="button button--ghost">Retry loading players</button>
+        </div>
         <div class="panel__heading panel__heading--split">
           <div>
             <p class="panel__eyebrow">Directory</p>
