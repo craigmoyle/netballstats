@@ -230,6 +230,13 @@ ask_stats_comparator <- function(phrase = "", suffix = "") {
   ">="
 }
 
+if (!exists("STAT_ALIAS_DEFINITIONS", inherits = TRUE)) {
+  alias_candidates <- c(file.path("R", "stat_aliases.R"), file.path("..", "R", "stat_aliases.R"))
+  alias_path <- alias_candidates[file.exists(alias_candidates)][1]
+  if (!is.na(alias_path)) source(alias_path, local = TRUE)
+}
+
+# Ask keeps a narrower threshold vocabulary because extra modifiers are treated as constraints.
 ask_stats_stat_aliases <- list(
   netPoints = c("net points", "net point", "netpoints"),
   generalPlayTurnovers = c("general play turnovers", "turnovers"),
@@ -240,6 +247,10 @@ ask_stats_stat_aliases <- list(
   goals = c("goals", "goal"),
   points = c("points", "point", "pts", "score", "scores", "scored")
 )
+shared_aliases <- unique(unlist(lapply(STAT_ALIAS_DEFINITIONS, function(definition) definition$aliases %||% character()), use.names = FALSE))
+if (!all(unlist(ask_stats_stat_aliases, use.names = FALSE) %in% shared_aliases)) {
+  stop("Ask aliases must come from the shared stat alias table.", call. = FALSE)
+}
 
 ask_stats_threshold_conditions <- function(text, domain, entity, group_type, catalog) {
   stat_aliases <- ask_stats_stat_aliases

@@ -78,12 +78,14 @@ try {
   assert.match(core, /--accent-ink:\s*#995716/, 'Light-theme amber text must use the readable ink token');
   assert.match(core, /--accent-cool-ink:\s*var\(--light-teal-readable\)/, 'Light-theme teal text must use the readable ink token');
   assert.doesNotMatch(core, /^\s*color:\s*var\(--accent(?:-strong|-cool)?\);/m, 'Accent text declarations must use readable ink tokens');
+  assert.doesNotMatch(core, /status-banner-scan|--radius-2xs|--radius-xs|--radius-skip|--radius-md/, 'Unused stylesheet tokens and keyframes should stay removed');
+  assert.doesNotMatch(core, /\.directory-card__eyebrow\s*\{[^}]*font-family:\s*var\(--display-font\)/s, 'Text labels should use the body font');
   assert.match(core, /\[data-theme=light\] \.round-preview-card\s*\{/, 'Round preview light-theme cards must remain in shared CSS');
-  assert.doesNotMatch(core, /\.query-board\b|\.tabbed-panel__tabs\b/);
+  assert.doesNotMatch(core, /\.query-board\b|\.tabbed-panel__/);
   assert.match(query, /\.query-board\b/);
   assert.match(query, /#query-builder-modal/);
-  assert.doesNotMatch(query, /\.tabbed-panel__tabs\b/);
-  assert.match(international, /\.tabbed-panel__tabs\b/);
+  assert.doesNotMatch(query, /\.tabbed-panel__/);
+  assert.doesNotMatch(international, /\.tabbed-panel__/);
   assert.match(international, /\.suggestions-list__item\.is-active/);
   assert.doesNotMatch(international, /\.query-board\b/);
   assert.doesNotMatch(`${core}${query}${international}`, /build:(query|international):(start|end)/);

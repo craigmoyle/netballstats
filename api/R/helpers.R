@@ -5,6 +5,9 @@ repo_root <- function() {
   )
 }
 
+if (!exists("STAT_ALIAS_DEFINITIONS", inherits = TRUE)) {
+  source(file.path(repo_root(), "R", "stat_aliases.R"), local = TRUE)
+}
 if (!exists("validate_query_contract", mode = "function")) {
   source(file.path(repo_root(), "R", "query_contract.R"), local = TRUE)
 }
@@ -168,122 +171,11 @@ canonical_team_query_stat <- function(stat) {
   mapped
 }
 
-QUERY_STAT_DEFINITIONS <- list(
-  points = list(
-    label = "Points",
-    aliases = c("points", "pts")
-  ),
-  goals = list(
-    label = "Goals",
-    aliases = c("goals", "scored", "score", "goal total", "goal totals")
-  ),
-  goalAttempts = list(
-    label = "Goal Attempts",
-    aliases = c("goal attempts", "attempts", "shot attempts", "shots")
-  ),
-  goalAssists = list(
-    label = "Assists",
-    aliases = c("assists", "assist", "goal assists", "goal assist")
-  ),
-  feeds = list(
-    label = "Feeds",
-    aliases = c("feeds", "feed")
-  ),
-  gain = list(
-    label = "Gains",
-    aliases = c("gains", "gain")
-  ),
-  intercepts = list(
-    label = "Intercepts",
-    aliases = c("intercepts", "intercept", "interceptions", "interception")
-  ),
-  netPoints = list(
-    label = "NetPoints",
-    aliases = c("net points", "netpoints")
-  ),
-  obstructionPenalties = list(
-    label = "Obstructions",
-    aliases = c("obstructions", "obstruction penalties", "obstruction penalty")
-  ),
-  contactPenalties = list(
-    label = "Contacts",
-    aliases = c("contacts", "contact penalties", "contact penalty")
-  ),
-  penalties = list(
-    label = "Penalties",
-    aliases = c("penalties", "penalty")
-  ),
-  generalPlayTurnovers = list(
-    label = "General Play Turnovers",
-    aliases = c("general play turnovers", "general play turnover")
-  ),
-  unforcedTurnovers = list(
-    label = "Unforced Turnovers",
-    aliases = c("unforced turnovers", "unforced turnover")
-  ),
-  pickups = list(
-    label = "Pickups",
-    aliases = c("pickups", "pickup")
-  ),
-  centrePassReceives = list(
-    label = "Centre Pass Receives",
-    aliases = c("centre pass receives", "centre pass receive")
-  ),
-  deflections = list(
-    label = "Deflections",
-    aliases = c("deflections", "deflection")
-  ),
-  rebounds = list(
-    label = "Rebounds",
-    aliases = c("rebounds", "rebound")
-  ),
-  goal1 = list(
-    label = "1 Point Goals",
-    aliases = c("1 point goals", "one point goals", "1 point goal", "one point goal")
-  ),
-  attempts1 = list(
-    label = "1 Point Goal Attempts",
-    aliases = c("1 point goal attempts", "one point goal attempts")
-  ),
-  goal2 = list(
-    label = "2 Point Goals",
-    aliases = c("2 point goals", "two point goals", "2 point goal", "two point goal")
-  ),
-  attempts2 = list(
-    label = "2 Point Goal Attempts",
-    aliases = c("2 point goal attempts", "two point goal attempts")
-  ),
-  wins = list(
-    label = "Wins",
-    aliases = c("wins", "win", "victories", "victory"),
-    team_only = TRUE
-  ),
-  losses = list(
-    label = "Losses",
-    aliases = c("losses", "loss", "defeats", "defeat"),
-    team_only = TRUE
-  ),
-  draws = list(
-    label = "Draws",
-    aliases = c("draws", "draw", "ties", "tie"),
-    team_only = TRUE
-  ),
-  pointsAgainst = list(
-    label = "Points Against",
-    aliases = c(
-      "points against", "points conceded", "conceded", "concede", "points allowed"
-    ),
-    team_only = TRUE
-  ),
-  ladderPosition = list(
-    label = "Ladder Position",
-    aliases = c(
-      "ladder position", "ladder", "finish", "finished", "finishing position",
-      "standing", "standings", "table position", "ladder finish"
-    ),
-    team_only = TRUE
-  )
-)
+QUERY_STAT_DEFINITIONS <- lapply(STAT_ALIAS_DEFINITIONS, function(definition) {
+  out <- list(label = definition$label, aliases = definition$aliases)
+  if (isTRUE(definition$team_only)) out$team_only <- TRUE
+  out
+})
 
 # Match-derived team stats from scores (not Champion Data period stats).
 MATCH_DERIVED_TEAM_STATS <- c("wins", "losses", "draws", "pointsAgainst", "ladderPosition")
@@ -804,11 +696,15 @@ validate_sql_identifier <- function(value, name = "identifier") {
   }
 }
 
+.stat_catalog_cache <- new.env(parent = emptyenv())
+
 available_stats <- function(conn, table_name) {
   validate_sql_identifier(table_name, "table_name")
-  cache_key <- paste0("netballstats.stat_catalog.", table_name)
-  cached <- getOption(cache_key)
-  if (!is.null(cached)) return(cached)
+  revision <- archive_data_revision(conn)
+  cached <- .stat_catalog_cache[[table_name]]
+  if (!is.null(cached) && identical(cached$revision, revision)) {
+    return(cached$values)
+  }
 
   result <- query_rows(
     conn,
@@ -817,7 +713,7 @@ available_stats <- function(conn, table_name) {
       table_name
     )
   )$stat
-  options(setNames(list(result), cache_key))
+  .stat_catalog_cache[[table_name]] <- list(revision = revision, values = result)
   result
 }
 
@@ -1115,7 +1011,10 @@ resolve_query_stat <- function(text) {
 .team_alias_cache <- NULL
 
 team_alias_lookup <- function(conn) {
-  if (!is.null(.team_alias_cache)) return(.team_alias_cache)
+  revision <- archive_data_revision(conn)
+  if (!is.null(.team_alias_cache) && identical(.team_alias_cache$revision, revision)) {
+    return(.team_alias_cache$rows)
+  }
 
   teams <- query_rows(
     conn,
@@ -1151,7 +1050,7 @@ team_alias_lookup <- function(conn) {
 
   alias_rows <- unique(do.call(rbind, rows))
   rownames(alias_rows) <- NULL
-  .team_alias_cache <<- alias_rows
+  .team_alias_cache <<- list(revision = revision, rows = alias_rows)
   alias_rows
 }
 
@@ -1744,9 +1643,11 @@ cache_table_exists_once <- function(conn, table_name, option_key) {
 has_player_match_stats        <- function(conn) cache_table_exists_once(conn, "player_match_stats",        "netballstats.pms_available")
 
 # TRUE once player_match_stats contains synthesised 'points' rows from build_database.R.
+.pms_points_stat_cache <- NULL
 has_player_points_stat <- function(conn) {
-  if (isTRUE(getOption("netballstats.pms_points_available"))) {
-    return(TRUE)
+  revision <- archive_data_revision(conn)
+  if (!is.null(.pms_points_stat_cache) && identical(.pms_points_stat_cache$revision, revision)) {
+    return(.pms_points_stat_cache$value)
   }
   if (!has_player_match_stats(conn)) {
     return(FALSE)
@@ -1755,8 +1656,8 @@ has_player_points_stat <- function(conn) {
     query_rows(conn, "SELECT 1 AS ok FROM player_match_stats WHERE stat = 'points' LIMIT 1", list()),
     error = function(e) data.frame()
   )) > 0L
-  if (result) {
-    options(netballstats.pms_points_available = TRUE)
+  if (nzchar(revision)) {
+    .pms_points_stat_cache <<- list(revision = revision, value = result)
   }
   result
 }
@@ -2526,22 +2427,6 @@ requested_or_available_seasons <- function(conn, seasons = NULL) {
   }
 
   available_match_seasons(conn)
-}
-
-bind_query_result_rows <- function(rows_list) {
-  if (!length(rows_list)) {
-    return(data.frame())
-  }
-
-  non_empty <- Filter(function(rows) nrow(rows) > 0L, rows_list)
-  if (!length(non_empty)) {
-    return(rows_list[[1]][0, , drop = FALSE])
-  }
-  if (length(non_empty) == 1L) {
-    return(non_empty[[1]])
-  }
-
-  do.call(rbind, non_empty)
 }
 
 sort_query_result_rows <- function(rows, intent_type = "list") {
@@ -3610,40 +3495,6 @@ compute_archive_rank <- function(conn, subject_type = c("team", "player"), stat,
   rank_val
 }
 
-game_record_badges <- function(conn, subject_type = c("team", "player"), stat, ranking = "highest", total_value, season) {
-  subject_type <- match.arg(subject_type)
-
-  if (is.null(total_value) || is.na(total_value) || is.null(season) || is.na(season)) {
-    return(character())
-  }
-
-  fetcher <- if (identical(subject_type, "team")) fetch_team_game_high_rows else fetch_player_game_high_rows
-  season_best <- fetcher(
-    conn,
-    seasons = as.integer(season),
-    stat = stat,
-    ranking = ranking,
-    limit = 1L
-  )
-  archive_best <- fetcher(
-    conn,
-    seasons = NULL,
-    stat = stat,
-    ranking = ranking,
-    limit = 1L
-  )
-
-  badges <- character()
-  if (numeric_equal(total_value, extract_first_numeric(season_best))) {
-    badges <- c(badges, record_badge_label("season", ranking))
-  }
-  if (numeric_equal(total_value, extract_first_numeric(archive_best))) {
-    badges <- c(badges, record_badge_label("archive", ranking))
-  }
-
-  unique(badges)
-}
-
 margin_record_badges <- function(conn, margin_value, season) {
   if (is.null(margin_value) || is.na(margin_value) || is.null(season) || is.na(season)) {
     return(character())
@@ -3859,53 +3710,6 @@ build_round_fact <- function(title, value, detail, badges = character()) {
   )
 }
 
-fetch_current_or_next_round <- function(conn, season = NULL, now_utc = NULL) {
-  if (is.null(now_utc)) {
-    now_utc <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
-  }
-
-  base_query <- paste(
-    "SELECT season, COALESCE(competition_phase, '') AS competition_phase, round_number,",
-    "COUNT(*) AS total_matches, MIN(utc_start_time) AS round_start_time",
-    "FROM matches"
-  )
-
-  params <- list(now = now_utc)
-  where_clause <- ""
-
-  if (!is.null(season)) {
-    where_clause <- " WHERE season = ?season"
-    params$season <- as.integer(season)
-  }
-
-  # Step 1: Look for in-progress round (at least one match started, at least one unfinished)
-  in_progress_query <- paste0(
-    base_query,
-    where_clause,
-    " GROUP BY season, COALESCE(competition_phase, ''), round_number",
-    " HAVING MIN(utc_start_time) <= ?now",
-    " AND (COUNT(CASE WHEN home_score IS NULL OR away_score IS NULL THEN 1 END) > 0)",
-    " ORDER BY MIN(utc_start_time) DESC, season DESC, round_number DESC LIMIT 1"
-  )
-
-  in_progress <- query_rows(conn, in_progress_query, params)
-  if (nrow(in_progress) > 0) {
-    return(in_progress)
-  }
-
-  # Step 2: Fallback to next upcoming round (all matches unfinished, all start in future)
-  where_clause_all <- paste0(where_clause, ifelse(where_clause == "", " WHERE ", " AND "), "home_score IS NULL AND away_score IS NULL AND utc_start_time IS NOT NULL")
-  upcoming_query <- paste0(
-    base_query,
-    where_clause_all,
-    " GROUP BY season, COALESCE(competition_phase, ''), round_number",
-    " HAVING MIN(utc_start_time) > ?now",
-    " ORDER BY round_start_time ASC, season ASC, round_number ASC LIMIT 1"
-  )
-
-  query_rows(conn, upcoming_query, params)
-}
-
 fetch_next_upcoming_round <- function(conn, season = NULL, now_utc = NULL) {
   fetch_next_preview_round(conn, season, now_utc)
 }
@@ -3958,6 +3762,300 @@ round_preview_team_logo_url <- function(team_name) {
   paste0("/team-logos/", logo_file)
 }
 
+preview_placeholder_params <- function(values, prefix) {
+  values <- sort(unique(as.integer(values[!is.na(values)])))
+  if (!length(values)) {
+    return(list(placeholders = "", params = list(), values = values))
+  }
+  keys <- sprintf("%s_%d", prefix, seq_along(values))
+  list(
+    placeholders = paste0("?", keys, collapse = ", "),
+    params = stats::setNames(as.list(values), keys),
+    values = values
+  )
+}
+
+preview_pair_history <- function(history, home_squad_id, away_squad_id) {
+  if (!nrow(history)) return(history)
+  history[
+    (history$home_squad_id == home_squad_id & history$away_squad_id == away_squad_id) |
+      (history$home_squad_id == away_squad_id & history$away_squad_id == home_squad_id),
+    , drop = FALSE
+  ]
+}
+
+preview_head_to_head_from_history <- function(history, home_squad_id, away_squad_id, home_team_name, away_team_name) {
+  pair_rows <- preview_pair_history(history, home_squad_id, away_squad_id)
+  if (!nrow(pair_rows)) return(NULL)
+  meetings <- nrow(pair_rows)
+  home_wins <- sum(
+    (pair_rows$home_squad_id == home_squad_id & pair_rows$home_score > pair_rows$away_score) |
+      (pair_rows$away_squad_id == home_squad_id & pair_rows$away_score > pair_rows$home_score)
+  )
+  away_wins <- sum(
+    (pair_rows$home_squad_id == away_squad_id & pair_rows$home_score > pair_rows$away_score) |
+      (pair_rows$away_squad_id == away_squad_id & pair_rows$away_score > pair_rows$home_score)
+  )
+  summary <- if (home_wins == away_wins) {
+    sprintf("%s and %s are level %s-%s over %s meetings.", home_team_name, away_team_name, home_wins, away_wins, meetings)
+  } else if (home_wins > away_wins) {
+    sprintf("%s lead the head-to-head record %s-%s over %s meetings.", home_team_name, home_wins, away_wins, meetings)
+  } else {
+    sprintf("%s lead the head-to-head record %s-%s over %s meetings.", away_team_name, away_wins, home_wins, meetings)
+  }
+  list(meetings = as.integer(meetings), home_wins = as.integer(home_wins), away_wins = as.integer(away_wins), summary = summary)
+}
+
+preview_last_meeting_from_history <- function(history, home_squad_id, away_squad_id) {
+  pair_rows <- preview_pair_history(history, home_squad_id, away_squad_id)
+  if (!nrow(pair_rows)) return(NULL)
+  row <- pair_rows[1, , drop = FALSE]
+  home_score <- as.integer(row$home_score[[1]])
+  away_score <- as.integer(row$away_score[[1]])
+  if (home_score > away_score) {
+    winner_name <- as.character(row$home_squad_name[[1]])
+  } else if (away_score > home_score) {
+    winner_name <- as.character(row$away_squad_name[[1]])
+  } else {
+    winner_name <- "Draw"
+  }
+  margin <- abs(home_score - away_score)
+  is_draw <- identical(winner_name, "Draw")
+  summary <- if (is_draw) {
+    sprintf(
+      "The last meeting ended in a draw (%s) in Round %s, %s.",
+      sprintf("%s-%s", home_score, away_score),
+      row$round_number[[1]],
+      row$season[[1]]
+    )
+  } else {
+    sprintf(
+      "%s won the last meeting by %s points in Round %s, %s.",
+      winner_name,
+      margin,
+      row$round_number[[1]],
+      row$season[[1]]
+    )
+  }
+  list(
+    winner = normalize_record_value(winner_name),
+    scoreline = sprintf("%s-%s", home_score, away_score),
+    season = as.integer(row$season[[1]]),
+    round_number = as.integer(row$round_number[[1]]),
+    match_id = suppressWarnings(as.integer(row$match_id[[1]] %||% NA_integer_)),
+    local_start_time = normalize_record_value(row$local_start_time[[1]] %||% NULL),
+    summary = summary
+  )
+}
+
+preview_recent_form_from_history <- function(history, squad_id, season, limit = 5L) {
+  relevant <- history[
+    history$season <= season &
+      (history$home_squad_id == squad_id | history$away_squad_id == squad_id),
+    , drop = FALSE
+  ]
+  results <- character()
+  if (nrow(relevant)) {
+    for (index in seq_len(nrow(relevant))) {
+      row <- relevant[index, , drop = FALSE]
+      home_score <- as.integer(row$home_score[[1]])
+      away_score <- as.integer(row$away_score[[1]])
+      if (row$home_squad_id[[1]] == squad_id) {
+        result <- if (home_score > away_score) "W" else if (home_score < away_score) "L" else "D"
+      } else {
+        result <- if (away_score > home_score) "W" else if (away_score < home_score) "L" else "D"
+      }
+      results <- c(results, result)
+      if (length(results) >= limit) break
+    }
+  }
+  wins <- sum(results == "W")
+  losses <- sum(results == "L")
+  list(
+    wins = wins,
+    losses = losses,
+    results = as.list(results),
+    summary = sprintf("%s wins from the last %s completed matches.", wins, length(results))
+  )
+}
+
+preview_recent_match_ids_from_history <- function(history, squad_id, season, limit = 5L) {
+  relevant <- history[
+    history$season <= season &
+      (history$home_squad_id == squad_id | history$away_squad_id == squad_id),
+    , drop = FALSE
+  ]
+  if (!nrow(relevant)) return(integer())
+  head(unique(as.integer(relevant$match_id)), limit)
+}
+
+preview_top_player_metric <- function(rows, stat_transform, match_ids) {
+  if (!nrow(rows) || !length(match_ids)) return(NULL)
+  subset <- rows[rows$match_id %in% match_ids, , drop = FALSE]
+  if (!nrow(subset)) return(NULL)
+  subset$metric <- stat_transform(subset)
+  subset <- subset[!is.na(subset$metric), , drop = FALSE]
+  if (!nrow(subset)) return(NULL)
+  totals <- stats::aggregate(metric ~ player_id + canonical_name, data = subset, FUN = sum)
+  if (!nrow(totals)) return(NULL)
+  totals <- totals[order(-totals$metric, totals$canonical_name), , drop = FALSE]
+  top <- totals[1, , drop = FALSE]
+  if (!is.finite(top$metric[[1]]) || top$metric[[1]] <= 0) return(NULL)
+  list(name = as.character(top$canonical_name[[1]]), value = top$metric[[1]])
+}
+
+preview_player_watch_from_stats <- function(stats_rows, squad_id, match_ids, context) {
+  if (!nrow(stats_rows) || !length(match_ids)) return(NULL)
+  squad_rows <- stats_rows[stats_rows$squad_id == squad_id, , drop = FALSE]
+  if (!nrow(squad_rows)) return(NULL)
+  goals <- preview_top_player_metric(
+    squad_rows[squad_rows$stat %in% c("goal1", "goal2"), , drop = FALSE],
+    function(rows) ifelse(rows$stat == "goal1", as.numeric(rows$total_value), as.numeric(rows$total_value) * 2),
+    match_ids
+  )
+  if (!is.null(goals)) {
+    return(list(
+      context = context,
+      summary = if (identical(context, "recent_form")) {
+        sprintf("%s leads this side with %s goals across its last five completed matches.", goals$name, goals$value)
+      } else {
+        sprintf("%s scored %s goals in the last meeting.", goals$name, goals$value)
+      }
+    ))
+  }
+  gains <- preview_top_player_metric(
+    squad_rows[squad_rows$stat == "gain", , drop = FALSE],
+    function(rows) as.numeric(rows$total_value),
+    match_ids
+  )
+  if (is.null(gains)) return(NULL)
+  list(
+    context = context,
+    summary = if (identical(context, "recent_form")) {
+      sprintf("%s leads this side with %s gains across its last five completed matches.", gains$name, gains$value)
+    } else {
+      sprintf("%s recorded %s gains in the last meeting.", gains$name, gains$value)
+    }
+  )
+}
+
+preview_fantasy_watch_from_stats <- function(stats_rows, squad_id, match_ids) {
+  if (!nrow(stats_rows) || !length(match_ids)) return(NULL)
+  subset <- stats_rows[
+    stats_rows$squad_id == squad_id &
+      stats_rows$match_id %in% match_ids &
+      stats_rows$stat %in% NWAR_STAT_KEYS,
+    , drop = FALSE
+  ]
+  if (!nrow(subset)) return(NULL)
+  subset$match_id <- as.character(subset$match_id)
+  subset$value <- suppressWarnings(as.numeric(subset$total_value))
+  subset$value[is.na(subset$value)] <- 0
+  players <- split(subset, list(subset$player_id, subset$canonical_name), drop = TRUE)
+  scored <- lapply(players, function(rows) {
+    sums <- tapply(rows$value, rows$stat, sum)
+    get_sum <- function(name) {
+      value <- sums[name]
+      if (!length(value) || is.na(value)) 0 else as.numeric(value)
+    }
+    games <- length(unique(rows$match_id))
+    score <- games * 10 +
+      get_sum("quartersPlayed") * 5 +
+      get_sum("points") * 2 +
+      get_sum("goal2") * 4 +
+      get_sum("offensiveRebounds") * 4 +
+      get_sum("feeds") * 2 +
+      get_sum("centrePassReceives") +
+      get_sum("secondPhaseReceive") +
+      get_sum("gain") * 6 +
+      get_sum("intercepts") * 8 +
+      get_sum("deflections") * 6 +
+      get_sum("defensiveRebounds") * 4 +
+      get_sum("pickups") * 6 -
+      get_sum("goalMisses") * 4 -
+      get_sum("generalPlayTurnovers") * 4 -
+      get_sum("penalties") * 0.5
+    list(canonical_name = as.character(rows$canonical_name[[1]]), fantasy_score = round(score, 1))
+  })
+  scored <- Filter(function(item) is.finite(item$fantasy_score) && item$fantasy_score > 0, scored)
+  if (!length(scored)) return(NULL)
+  order_idx <- order(-vapply(scored, `[[`, numeric(1), "fantasy_score"), vapply(scored, `[[`, character(1), "canonical_name"))
+  top <- scored[[order_idx[1]]]
+  list(
+    context = "recent_form",
+    summary = sprintf("%s leads in fantasy scoring over the last five matches (%s pts).", top$canonical_name, top$fantasy_score)
+  )
+}
+
+fetch_preview_round_context <- function(conn, matches, season_value) {
+  home_ids <- suppressWarnings(as.integer(matches$home_squad_id))
+  away_ids <- suppressWarnings(as.integer(matches$away_squad_id))
+  squad_ids <- unique(c(home_ids, away_ids))
+  squad_ids <- squad_ids[!is.na(squad_ids)]
+  home_filter <- preview_placeholder_params(squad_ids, "home_squad")
+  away_filter <- preview_placeholder_params(squad_ids, "away_squad")
+  history_query <- paste0(
+    "SELECT match_id, season, round_number, local_start_time, ",
+    "home_squad_id, away_squad_id, home_squad_name, away_squad_name, home_score, away_score ",
+    "FROM matches ",
+    "WHERE home_score IS NOT NULL AND away_score IS NOT NULL ",
+    "AND (home_squad_id IN (", home_filter$placeholders, ") ",
+    "OR away_squad_id IN (", away_filter$placeholders, ")) ",
+    "ORDER BY CASE WHEN season = ?season_order THEN 0 ELSE 1 END, season DESC, local_start_time DESC, round_number DESC"
+  )
+  history_params <- c(home_filter$params, away_filter$params, list(season_order = as.integer(season_value)))
+  history <- query_rows(conn, history_query, history_params)
+
+  last_meetings <- lapply(seq_len(nrow(matches)), function(index) {
+    preview_last_meeting_from_history(history, home_ids[[index]], away_ids[[index]])
+  })
+  recent_match_ids <- lapply(seq_along(squad_ids), function(index) {
+    preview_recent_match_ids_from_history(history, squad_ids[[index]], season_value)
+  })
+  names(recent_match_ids) <- as.character(squad_ids)
+
+  all_watch_ids <- unique(c(
+    unlist(recent_match_ids, use.names = FALSE),
+    vapply(last_meetings, function(meeting) {
+      if (is.null(meeting) || is.null(meeting$match_id)) NA_integer_ else as.integer(meeting$match_id)
+    }, integer(1))
+  ))
+  all_watch_ids <- all_watch_ids[!is.na(all_watch_ids)]
+
+  stats_rows <- data.frame(
+    match_id = integer(), squad_id = integer(), player_id = integer(),
+    canonical_name = character(), stat = character(), total_value = numeric(),
+    stringsAsFactors = FALSE
+  )
+  if (has_player_match_stats(conn) && length(all_watch_ids) && length(squad_ids)) {
+    match_filter <- preview_placeholder_params(all_watch_ids, "match")
+    watch_filter <- preview_placeholder_params(squad_ids, "squad")
+    stats_sql <- paste0(
+      "SELECT pms.match_id, pms.squad_id, pms.player_id, players.canonical_name, pms.stat, SUM(pms.match_value) AS total_value ",
+      "FROM player_match_stats pms JOIN players ON players.player_id = pms.player_id ",
+      "WHERE pms.match_id IN (", match_filter$placeholders, ") ",
+      "AND pms.squad_id IN (", watch_filter$placeholders, ") ",
+      "AND pms.stat IN (", paste(sprintf("'%s'", unique(c(NWAR_STAT_KEYS, "goal1", "goal2", "gain"))), collapse = ", "), ") ",
+      "GROUP BY pms.match_id, pms.squad_id, pms.player_id, players.canonical_name, pms.stat"
+    )
+    stats_params <- c(match_filter$params, watch_filter$params)
+    stats_rows <- query_rows(conn, stats_sql, stats_params)
+  }
+
+  list(
+    history = history,
+    last_meetings = last_meetings,
+    recent_match_ids = recent_match_ids,
+    recent_results = stats::setNames(lapply(seq_along(squad_ids), function(index) {
+      preview_recent_form_from_history(history, squad_ids[[index]], season_value)
+    }), as.character(squad_ids)),
+    stats_rows = stats_rows,
+    squad_ids = squad_ids,
+    home_ids = home_ids,
+    away_ids = away_ids
+  )
+}
+
 build_round_preview_payload <- function(conn, season = NULL) {
   now_utc <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 
@@ -3982,6 +4080,8 @@ build_round_preview_payload <- function(conn, season = NULL) {
     return(cached$payload)
   }
 
+  context <- fetch_preview_round_context(conn, matches, season_value)
+
   payload <- list(
     season = season_value,
     competition_phase = competition_phase,
@@ -4001,16 +4101,20 @@ build_round_preview_payload <- function(conn, season = NULL) {
       away_team <- normalize_record_value(row$away_squad_name[[1]])
       home_squad_id <- suppressWarnings(as.integer(row$home_squad_id[[1]]))
       away_squad_id <- suppressWarnings(as.integer(row$away_squad_id[[1]]))
-      head_to_head <- fetch_preview_head_to_head(conn, home_squad_id, away_squad_id, home_team, away_team)
-      last_meeting <- fetch_preview_last_meeting(conn, home_squad_id, away_squad_id)
-      home_recent <- fetch_preview_recent_form(conn, home_squad_id, season_value, limit = 5L)
-      away_recent <- fetch_preview_recent_form(conn, away_squad_id, season_value, limit = 5L)
-      home_recent_note <- fetch_preview_player_watch(conn, home_squad_id, seasons = season_value, context = "recent_form")
-      away_recent_note <- fetch_preview_player_watch(conn, away_squad_id, seasons = season_value, context = "recent_form")
-      home_last_meeting_note <- fetch_preview_player_watch(conn, home_squad_id, match_id = last_meeting$match_id %||% NULL, seasons = season_value, context = "last_meeting")
-      away_last_meeting_note <- fetch_preview_player_watch(conn, away_squad_id, match_id = last_meeting$match_id %||% NULL, seasons = season_value, context = "last_meeting")
-      home_fantasy_note <- fetch_preview_fantasy_watch(conn, home_squad_id, seasons = season_value)
-      away_fantasy_note <- fetch_preview_fantasy_watch(conn, away_squad_id, seasons = season_value)
+      head_to_head <- preview_head_to_head_from_history(context$history, home_squad_id, away_squad_id, home_team, away_team)
+      last_meeting <- context$last_meetings[[i]]
+      home_recent <- context$recent_results[[as.character(home_squad_id)]] %||% list(wins = 0L, losses = 0L, results = list(), summary = "0 wins from the last 0 completed matches.")
+      away_recent <- context$recent_results[[as.character(away_squad_id)]] %||% list(wins = 0L, losses = 0L, results = list(), summary = "0 wins from the last 0 completed matches.")
+      home_recent_ids <- context$recent_match_ids[[as.character(home_squad_id)]] %||% integer()
+      away_recent_ids <- context$recent_match_ids[[as.character(away_squad_id)]] %||% integer()
+      last_meeting_id <- if (is.null(last_meeting) || is.null(last_meeting$match_id) || is.na(last_meeting$match_id)) integer() else as.integer(last_meeting$match_id)
+
+      home_recent_note <- preview_player_watch_from_stats(context$stats_rows, home_squad_id, home_recent_ids, "recent_form")
+      away_recent_note <- preview_player_watch_from_stats(context$stats_rows, away_squad_id, away_recent_ids, "recent_form")
+      home_last_meeting_note <- preview_player_watch_from_stats(context$stats_rows, home_squad_id, last_meeting_id, "last_meeting")
+      away_last_meeting_note <- preview_player_watch_from_stats(context$stats_rows, away_squad_id, last_meeting_id, "last_meeting")
+      home_fantasy_note <- preview_fantasy_watch_from_stats(context$stats_rows, home_squad_id, home_recent_ids)
+      away_fantasy_note <- preview_fantasy_watch_from_stats(context$stats_rows, away_squad_id, away_recent_ids)
 
       sparse_history_note <- if (is.null(head_to_head)) {
         "First time these teams have met in the database."
@@ -5403,19 +5507,6 @@ fetch_ladder_position_result_rows <- function(
   result
 }
 
-fetch_team_ladder_position <- function(conn, team_id, season) {
-  rows <- fetch_ladder_position_result_rows(
-    conn,
-    seasons = as.integer(season),
-    team_id = as.integer(team_id),
-    limit = 1L
-  )
-  if (!nrow(rows)) {
-    return(NULL)
-  }
-  as.integer(rows$total_value[[1]])
-}
-
 build_home_venue_breakdown_rows_query <- function(seasons = NULL, team_id = NULL, venue_name = NULL) {
   query <- paste(
     "SELECT match_id, season, competition_phase, round_number, venue_name,",
@@ -6170,16 +6261,6 @@ summarise_home_edge_team_venue_stats <- function(rows, baseline_rows = rows, sta
   result <- utils::head(result, limit)
   row.names(result) <- NULL
   result
-}
-
-empty_home_venue_breakdown_summary <- function(filters = list()) {
-  list(
-    filters = filters,
-    stat_summary = home_edge_stat_rows_empty(),
-    opposition_summary_overall = home_edge_opposition_overall_empty(),
-    opposition_summary_by_stat = home_edge_opposition_by_stat_empty(),
-    team_venue_stat_summary = home_edge_team_venue_stat_empty()
-  )
 }
 
 fetch_home_venue_breakdown <- function(conn, seasons = NULL, team_id = NULL, venue_name = NULL, stat_groups = NULL, min_matches = 5L, limit = 50L) {
@@ -7018,19 +7099,6 @@ query_league_composition_debut_bands <- function(conn, seasons = NULL) {
   rows_to_records(rows)
 }
 
-pluralize_stat_name <- function(stat_key) {
-  label <- query_stat_label(stat_key)
-  label_lower <- tolower(label)
-
-  if (endsWith(label_lower, "s") || endsWith(label_lower, "ss")) {
-    label_lower
-  } else if (endsWith(label_lower, "y")) {
-    sub("y$", "ies", label_lower)
-  } else {
-    paste0(label_lower, "s")
-  }
-}
-
 format_yoy_change_label <- function(stat_key, change_value) {
   label <- query_stat_label(stat_key)
   label_lower <- tolower(label)
@@ -7123,79 +7191,91 @@ build_trend_query <- function(subject, stat, seasons = NULL, conn) {
     ))
   }
 
+  season_keys <- as.character(requested_seasons)
+  totals <- stats::setNames(rep(0, length(season_keys)), season_keys)
+  games <- stats::setNames(rep(0, length(season_keys)), season_keys)
+
+  if (identical(subject_type, "player")) {
+    query <- paste0(
+      "SELECT pms.season, SUM(pms.match_value) AS total, ",
+      "COUNT(DISTINCT pms.match_id) AS games ",
+      "FROM player_match_stats pms ",
+      "WHERE pms.player_id = ?player_id AND pms.stat = ?stat"
+    )
+    params <- list(player_id = subject_id, stat = stat)
+    filtered <- append_integer_in_filter(query, params, "pms.season", requested_seasons, "season")
+    season_data <- query_rows(conn, paste0(filtered$query, " GROUP BY pms.season"), filtered$params)
+  } else if (is_match_result_team_stat(stat)) {
+    source <- if (has_home_venue_impact_rows(conn)) "hvir" else "matches"
+    base_query <- build_match_result_team_query(
+      stat = stat,
+      seasons = as.integer(requested_seasons),
+      team_id = as.integer(subject_id),
+      source = source
+    )
+    season_data <- query_rows(
+      conn,
+      paste0(
+        "SELECT season, COALESCE(SUM(total_value), 0) AS total, COUNT(*) AS games ",
+        "FROM (", base_query$query, ") match_rows GROUP BY season"
+      ),
+      base_query$params
+    )
+  } else {
+    source_stat <- canonical_team_query_stat(stat)
+    table_sql <- if (has_team_match_stats(conn)) {
+      "team_match_stats tms"
+    } else {
+      "team_period_stats tms"
+    }
+    value_sql <- if (has_team_match_stats(conn)) "tms.match_value" else "tms.value_number"
+    query <- paste0(
+      "SELECT tms.season, SUM(", value_sql, ") AS total, ",
+      "COUNT(DISTINCT tms.match_id) AS games ",
+      "FROM ", table_sql, " ",
+      "WHERE tms.squad_id = ?team_id AND tms.stat = ?source_stat"
+    )
+    params <- list(team_id = subject_id, source_stat = source_stat)
+    filtered <- append_integer_in_filter(query, params, "tms.season", requested_seasons, "season")
+    season_data <- query_rows(conn, paste0(filtered$query, " GROUP BY tms.season"), filtered$params)
+  }
+
+  if (nrow(season_data)) {
+    for (index in seq_len(nrow(season_data))) {
+      key <- as.character(as.integer(season_data$season[[index]]))
+      if (key %in% names(totals)) {
+        totals[[key]] <- as.numeric(season_data$total[[index]] %||% 0)
+        games[[key]] <- as.numeric(season_data$games[[index]] %||% 0)
+      }
+    }
+  }
+
   results <- list()
   previous_total <- NULL
 
   for (season in requested_seasons) {
-    if (identical(subject_type, "player")) {
-      season_data <- query_rows(
-        conn,
-        paste0(
-          "SELECT ",
-          "  SUM(pms.match_value) AS total, ",
-          "  COUNT(DISTINCT pms.match_id) AS games ",
-          "FROM player_match_stats pms ",
-          "WHERE pms.player_id = ?player_id AND pms.stat = ?stat AND pms.season = ?season"
-        ),
-        list(player_id = subject_id, stat = stat, season = season)
-      )
-      total <- if (nrow(season_data)) as.numeric(season_data$total[[1]]) %||% 0 else 0
-      games <- if (nrow(season_data)) as.numeric(season_data$games[[1]]) %||% 0 else 0
-    } else if (is_match_result_team_stat(stat)) {
-      agg <- fetch_team_season_aggregate(conn, subject_id, stat, season)
-      total <- if (is.null(agg)) 0 else agg$total
-      games <- if (is.null(agg)) 0 else agg$games %||% 0
-    } else {
-      source_stat <- canonical_team_query_stat(stat)
-      if (has_team_match_stats(conn)) {
-        season_data <- query_rows(
-          conn,
-          paste0(
-            "SELECT ",
-            "  SUM(tms.match_value) AS total, ",
-            "  COUNT(DISTINCT tms.match_id) AS games ",
-            "FROM team_match_stats tms ",
-            "WHERE tms.squad_id = ?team_id AND tms.stat = ?source_stat AND tms.season = ?season"
-          ),
-          list(team_id = subject_id, source_stat = source_stat, season = season)
-        )
-      } else {
-        season_data <- query_rows(
-          conn,
-          paste0(
-            "SELECT ",
-            "  SUM(tps.value_number) AS total, ",
-            "  COUNT(DISTINCT tps.match_id) AS games ",
-            "FROM team_period_stats tps ",
-            "WHERE tps.squad_id = ?team_id AND tps.stat = ?source_stat AND tps.season = ?season"
-          ),
-          list(team_id = subject_id, source_stat = source_stat, season = season)
-        )
-      }
-      total <- if (nrow(season_data)) as.numeric(season_data$total[[1]]) %||% 0 else 0
-      games <- if (nrow(season_data)) as.numeric(season_data$games[[1]]) %||% 0 else 0
-    }
+    key <- as.character(season)
+    season_total <- unname(totals[[key]]) %||% 0
+    season_games <- unname(games[[key]]) %||% 0
 
-    average <- if (games > 0) round(total / games, 2) else 0
-
+    average <- if (season_games > 0) round(season_total / season_games, 2) else 0
     result <- list(
       season = jsonlite::unbox(as.integer(season)),
-      total = jsonlite::unbox(total),
-      games = jsonlite::unbox(games),
+      total = jsonlite::unbox(season_total),
+      games = jsonlite::unbox(season_games),
       average = jsonlite::unbox(average)
     )
 
     if (!is.null(previous_total) && previous_total > 0) {
-      yoy_change <- total - previous_total
+      yoy_change <- season_total - previous_total
       yoy_change_pct <- round((yoy_change / previous_total) * 100, 1)
       yoy_change_label <- format_yoy_change_label(stat, yoy_change)
-
       result$yoy_change <- jsonlite::unbox(yoy_change_pct)
       result$yoy_change_label <- jsonlite::unbox(yoy_change_label)
     }
 
     results[[length(results) + 1]] <- result
-    previous_total <- total
+    previous_total <- season_total
   }
 
   list(
@@ -8610,6 +8690,9 @@ FEEDBACK_MESSAGE_MAX_LENGTH <- 1000L
 FEEDBACK_MIN_SUBMIT_DELAY_MS <- 3000L
 FEEDBACK_MAX_CLOCK_SKEW_MS <- 300000L
 FEEDBACK_INBOX_EVENT_NAME <- "feedback_inbox_item"
+FEEDBACK_MAX_BODY_BYTES <- 4096L
+TELEMETRY_MAX_BODY_BYTES <- 8192L
+TELEMETRY_MAX_PROPERTIES <- 32L
 TELEMETRY_BLOCKED_PROPERTY_NAMES <- c(
   "message",
   "question",
@@ -8658,6 +8741,9 @@ parse_feedback_request_body <- function(raw_body) {
   if (!nzchar(raw_body %||% "")) {
     stop("Request body is required.", call. = FALSE)
   }
+  if (nchar(raw_body, type = "bytes") > FEEDBACK_MAX_BODY_BYTES) {
+    stop("Request body must be 4 KB or smaller.", call. = FALSE)
+  }
 
   body_data <- tryCatch({
     jsonlite::fromJSON(raw_body, simplifyVector = FALSE)
@@ -8679,16 +8765,6 @@ parse_feedback_request_body <- function(raw_body) {
     message = feedback_scalar_string(body_data$message %||% "", "message"),
     website_url = honeypot,
     rendered_at = body_data$rendered_at %||% NULL
-  )
-}
-
-feedback_category_label <- function(category) {
-  switch(
-    category,
-    idea = "Idea",
-    bug = "Bug",
-    data_question = "Data question",
-    "Other"
   )
 }
 

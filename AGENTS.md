@@ -87,6 +87,7 @@ This file captures the repo-specific context, decisions, and operating guidance 
 ## Backend and data conventions
 
 - `api/R/helpers.R` contains much of the validation, query-building, and transformation logic; prefer extending existing helpers over duplicating logic.
+- `R/stat_aliases.R` is the canonical stat label and alias table shared by the archive query, parser and Ask interpreters. Add or change stat aliases there, not in per-parser copies.
 - The natural-language query flow now supports a parsed `seasons` array for multi-season filters. Preserve that shape when extending query parsing.
 - The API should continue logging structured request and error telemetry without dumping raw internal database errors into normal logs.
 - Keep the API conservative about privacy and high-cardinality fields.
@@ -102,7 +103,7 @@ This file captures the repo-specific context, decisions, and operating guidance 
 - `compute_archive_rank()` computes all-time `COUNT(*) + 1` ranking (standard competition ranking) across all seasons.
 - Four cases: player points (goal1+2×goal2 subquery), team points (matches UNION ALL), player regular stats (index scan on `idx_pms_stat_value`), team regular stats (aggregation subquery on `team_period_stats`).
 - Always wrap `compute_archive_rank()` calls in `tryCatch` — a failed rank query must not crash the enclosing endpoint.
-- `points_record_badges()` is separate from `game_record_badges()` for the same reason: `game_record_badges()` calls the generic fetchers internally, which cannot handle the synthetic "points" stat.
+- `points_record_badges()` uses the dedicated points fetchers because synthetic "points" is not a real `player_match_stats`/`team_period_stats` stat for generic fetchers.
 
 ### SQLite compatibility
 - Use `append_integer_in_filter()` for `IN (?, ?, ...)` clauses — not `ANY(ARRAY[...])`. The API must work with both PostgreSQL and SQLite (used in local dev and tests).

@@ -39,10 +39,6 @@ has_international_player_match_participation <- function(conn) {
   cache_table_exists_once(conn, "international_player_match_participation", "netballstats.int_pmpart_available")
 }
 
-has_international_scoreflow_summary <- function(conn) {
-  cache_table_exists_once(conn, "international_match_scoreflow_summary", "netballstats.int_scoreflow_available")
-}
-
 international_has_trusted_player_data <- function(conn) {
   has_international_matches(conn) && has_international_player_match_participation(conn) &&
     all(c("match_id", "season", "match_status", "home_squad_id", "away_squad_id", "home_squad_name", "away_squad_name", "player_stats_source") %in%

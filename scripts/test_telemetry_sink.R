@@ -73,6 +73,20 @@ assert_true(
   "Expected telemetry allowlist to include changelog, home-court-advantage and nwar page types."
 )
 
+assert_true(
+  inherits(tryCatch(parse_browser_telemetry_request(list(postBody = paste(rep("x", 8193L), collapse = ""))), error = identity), "error"),
+  "Expected oversized telemetry bodies to be rejected."
+)
+many_properties <- setNames(as.list(rep("value", 40L)), sprintf("prop_%02d", seq_len(40L)))
+assert_true(
+  length(telemetry_sanitise_properties(many_properties)) == 32L,
+  "Expected telemetry property sanitisation to cap the number of stored properties."
+)
+assert_true(
+  inherits(tryCatch(parse_feedback_request_body(paste(rep("x", 4097L), collapse = "")), error = identity), "error"),
+  "Expected oversized feedback bodies to be rejected."
+)
+
 Sys.unsetenv(c(
   "NETBALL_STATS_TELEMETRY_DB_HOST",
   "NETBALL_STATS_TELEMETRY_DB_PORT",

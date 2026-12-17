@@ -5,6 +5,7 @@ const {
   debounce = (fn) => fn,
   showStatusBanner = () => {},
   cycleStatusBanner = () => {},
+  playerProfileUrl = (playerId) => `/international/player/?player_id=${encodeURIComponent(playerId)}`,
 } = window.NetballStatsUI || {};
 const {
   trackEvent = () => {}
@@ -22,10 +23,6 @@ const elements = {
 
 const state = { searchTerm: "", isLoading: false, allPlayers: [] };
 
-function playerProfileUrl(id) {
-  return `/international/player/?player_id=${id}`;
-}
-
 function renderPlayers(players) {
   if (!elements.directoryGrid) return;
   if (elements.emptyMsg) elements.emptyMsg.hidden = true;
@@ -40,7 +37,7 @@ function renderPlayers(players) {
   const fragment = document.createDocumentFragment();
   players.forEach((player) => {
     const card = document.createElement("a");
-    card.href = playerProfileUrl(player.player_id);
+    card.href = playerProfileUrl(player.player_id, "international");
     card.className = "directory-card";
 
     const eyebrow = document.createElement("span");

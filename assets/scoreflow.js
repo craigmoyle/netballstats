@@ -215,13 +215,6 @@ function sortKeyForMetric(metric) {
   return map[metric] || "total_seconds_leading";
 }
 
-function formatSeconds(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n) || n == null) return "—";
-  const mins = Math.floor(n / 60);
-  return `${formatNumber(mins)} min`;
-}
-
 function formatPercent(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return "—";

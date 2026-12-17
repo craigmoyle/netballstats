@@ -108,8 +108,8 @@ try {
   assert.equal(await page.locator("#player-intro").textContent(), "2026 dossier · 1 game across 1 season and 1 club.");
   assert.equal(await page.locator("#season-stats-head th").nth(1).textContent(), "Clubs");
   assert.equal(await page.getByRole("link", { name: "Ask the stats" }).getAttribute("href"), "/query/");
-  assert.equal(await page.getByRole("link", { name: "Round recap" }).getAttribute("href"), "/round/");
   await page.getByText("More tools", { exact: true }).click();
+  assert.equal(await page.getByRole("link", { name: /Round recap/ }).getAttribute("href"), "/round/");
   assert.equal(await page.getByRole("link", { name: /Scoreflow/ }).getAttribute("href"), "/scoreflow/");
   const domesticCitation = await page.locator("#player-citation-text").textContent();
   assert.match(domesticCitation, /2026 · 1 game · 1 club/);

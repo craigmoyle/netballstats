@@ -577,9 +577,15 @@
     return dateFormatter.format(date);
   }
 
-  function playerProfileUrl(playerId) {
+  function playerProfileUrl(playerId, scope = "domestic") {
     playerId = unwrapValue(playerId);
-    return `/player/${encodeURIComponent(playerId)}/`;
+    if (!playerId) {
+      return scope === "international" ? "/international/players/" : "/players/";
+    }
+    const id = encodeURIComponent(playerId);
+    return scope === "international"
+      ? `/international/player/?player_id=${id}`
+      : `/player/${id}/`;
   }
 
   function debounce(fn, delay = 200) {
@@ -1132,6 +1138,9 @@
             : "Switch to International opens the archive home — this Super Netball page has no direct match.";
       }
     }
+    if (typeof Event === "function") {
+      nav.dispatchEvent(new Event("site-mode-change"));
+    }
   }
 
   function initSiteModeNav(root = document) {
@@ -1167,6 +1176,8 @@
   }
 
   const DOMESTIC_MORE_ROUTES = new Set([
+    "/round/",
+    "/round-preview/",
     "/league-composition/",
     "/scoreflow/",
     "/home-court-advantage/",
@@ -1201,9 +1212,10 @@
       }
     });
 
+    const mobileMore = Boolean(window.matchMedia?.("(max-width: 640px)").matches);
     root.querySelectorAll(".page-nav__more").forEach((details) => {
       const isMoreRoute = DOMESTIC_MORE_ROUTES.has(currentRoute);
-      details.open = isMoreRoute;
+      details.open = isMoreRoute && mobileMore;
       details.classList.toggle("page-nav__more--active", isMoreRoute);
     });
     root.querySelectorAll(".page-nav__pages").forEach(updateMobilePagesLabel);
@@ -1228,36 +1240,81 @@
     if (!nav || nav.dataset.mobileNavInit === "true") return;
     nav.dataset.mobileNavInit = "true";
     const media = window.matchMedia("(max-width: 640px)");
-    const container = nav.querySelector('[data-site-mode-links="domestic"]') || nav;
-    const secondary = [...container.children].filter((element) =>
-      element.matches('.page-nav__more, .page-nav__link[href="/round/"], .page-nav__link[href="/round-preview/"]')
-    );
-    let pages;
-    const update = () => {
+    const secondarySelector = '.page-nav__more, .page-nav__link[href="/round/"], .page-nav__link[href="/round-preview/"], .page-nav__link[href="/changelog/"], .page-nav__link[href="/ideas/"]';
+    let state = null;
+
+    const cleanup = () => {
+      if (!state) return;
+      const { pages, container, moved, promoted, more } = state;
+      const moreMenu = more?.querySelector(".page-nav__more-menu");
+      [...promoted].reverse().forEach((element) => {
+        if (moreMenu) moreMenu.insertBefore(element, moreMenu.firstChild);
+      });
+      moved.forEach((element) => {
+        container.insertBefore(element, pages);
+      });
+      pages.remove();
+      state = null;
+    };
+
+    const activeContainer = () => {
+      const containers = [...nav.querySelectorAll("[data-site-mode-links]")];
+      if (!containers.length) return nav;
+      return containers.find((container) => !container.hidden) || containers[0];
+    };
+
+    const build = () => {
       const focused = document.activeElement;
-      if (media.matches && secondary.length && !pages) {
-        pages = document.createElement("details");
-        pages.className = "page-nav__pages";
-        const summary = document.createElement("summary");
-        summary.className = "page-nav__more-summary";
-        const menu = document.createElement("div");
-        menu.className = "page-nav__pages-menu";
-        container.insertBefore(pages, secondary[0]);
-        pages.append(summary, menu);
-        secondary.forEach((element) => menu.appendChild(element));
-        if (secondary.some((element) => element.contains(focused))) pages.open = true;
-        updateMobilePagesLabel(pages);
-        if (pages.open) focused.focus();
-      } else if (!media.matches && pages) {
-        const restore = pages.contains(focused) ? (focused === pages.firstElementChild ? secondary[0] : focused) : null;
-        secondary.forEach((element) => pages.before(element));
-        pages.remove();
-        pages = null;
-        restore?.focus();
+      const focusWasSummary = state?.pages?.querySelector(":scope > summary") === focused;
+      const focusWasInside = Boolean(state?.pages?.contains(focused));
+      cleanup();
+      if (!media.matches) return;
+
+      const container = activeContainer();
+      const secondary = [...container.children].filter((element) => element.matches(secondarySelector));
+      if (!secondary.length) return;
+
+      const pages = document.createElement("details");
+      pages.className = "page-nav__pages";
+      const summary = document.createElement("summary");
+      summary.className = "page-nav__more-summary";
+      const menu = document.createElement("div");
+      menu.className = "page-nav__pages-menu";
+      container.insertBefore(pages, secondary[0]);
+      pages.append(summary, menu);
+      secondary.forEach((element) => menu.appendChild(element));
+
+      const more = secondary.find((element) => element.matches(".page-nav__more"));
+      const promoted = [];
+      if (more) {
+        const moreMenu = more.querySelector(".page-nav__more-menu");
+        if (moreMenu) {
+          [...moreMenu.children]
+            .filter((element) => element.matches('.page-nav__link[href="/round/"], .page-nav__link[href="/round-preview/"]'))
+            .forEach((element) => {
+              promoted.push(element);
+              menu.insertBefore(element, more);
+            });
+        }
+      }
+
+      state = { pages, container, moved: secondary, promoted, more };
+      const focusIsInside = focusWasInside || secondary.some((element) => element.contains(focused));
+      if (focusIsInside || (focusWasSummary && document.activeElement === document.body)) {
+        pages.open = true;
+      }
+      updateMobilePagesLabel(pages);
+      if (focusWasSummary) {
+        summary.focus();
+      } else if (focusIsInside && focused?.isConnected) {
+        pages.open = true;
+        focused.focus();
       }
     };
-    update();
-    media.addEventListener("change", update);
+
+    build();
+    media.addEventListener("change", build);
+    nav.addEventListener("site-mode-change", build);
     nav.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
       const details = event.target.closest("details[open]");

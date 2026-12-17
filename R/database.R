@@ -40,10 +40,6 @@ postgres_statement_timeout_ms <- function() {
   parse_nonnegative_env_int("NETBALL_STATS_DB_STATEMENT_TIMEOUT_MS", 5000L)
 }
 
-database_backend <- function() {
-  "postgres"
-}
-
 atomic_save_rds <- function(value, path, compress = "xz") {
   dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
   temporary <- paste0(path, ".tmp-", Sys.getpid(), "-", as.integer(runif(1L, 1, 1000000)))

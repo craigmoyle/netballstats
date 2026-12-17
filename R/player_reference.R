@@ -29,10 +29,6 @@ normalize_required_reference_text <- function(values) {
   normalized
 }
 
-has_missing_reference_text <- function(values) {
-  is.na(values) | !nzchar(values)
-}
-
 normalize_player_reference_id <- function(values) {
   normalized <- trimws(as.character(values))
   normalized[is.na(values)] <- NA_character_

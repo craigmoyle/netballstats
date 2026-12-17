@@ -12,7 +12,8 @@ const {
   playerProfileUrl = (playerId) => `/player/${encodeURIComponent(playerId)}/`,
   renderEmptyTableRow = () => {},
   syncResponsiveTable = () => {},
-  updateSurfaceCitation = () => {}
+  updateSurfaceCitation = () => {},
+  unwrapValue = (value) => value
 } = window.NetballStatsUI || {};
 
   let roundCitationContext = {
@@ -50,29 +51,11 @@ const {
     return;
   }
 
-  const numberFormatter = new Intl.NumberFormat("en-AU", {
-    maximumFractionDigits: 1
-  });
   const loadingMessages = [
     "Loading the latest round…",
     "Loading standout lines…",
     "Checking for records…"
   ];
-
-  function unwrapValue(value) {
-    if (Array.isArray(value)) {
-      if (!value.length) {
-        return null;
-      }
-      return value.length === 1 ? unwrapValue(value[0]) : value;
-    }
-
-    if (value && typeof value === "object" && !Array.isArray(value) && !Object.keys(value).length) {
-      return null;
-    }
-
-    return value;
-  }
 
   function buildQuery() {
     const source = new URLSearchParams(window.location.search);

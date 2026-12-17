@@ -6,7 +6,8 @@ const {
   formatStatLabel = (stat) => stat,
   showElementLoadingStatus = () => {},
   showElementStatus = () => {},
-  syncResponsiveTable = () => {}
+  syncResponsiveTable = () => {},
+  playerProfileUrl = (playerId) => `/international/player/?player_id=${encodeURIComponent(playerId)}`
 } = window.NetballStatsUI || {};
 const {
   bucketCount = () => "unknown",
@@ -108,7 +109,7 @@ function renderRows(content, result) {
     const subject = rowValue(row, "player_name", "team_name", "squad_name");
     if (playerId) {
       const link = appendText(subjectCell, "a", `${subject}`, "table-link");
-      link.href = `/international/player/?player_id=${encodeURIComponent(playerId)}`;
+      link.href = playerProfileUrl(playerId, "international");
     } else {
       subjectCell.textContent = `${subject}`;
     }
@@ -170,7 +171,7 @@ function renderAggregateResults(content, result) {
     const id = seasonal ? entry.entity_id : entry.player_id;
     if (!isTeam && id != null) {
       const link = appendText(subject, "a", name || "--", "table-link");
-      link.href = `/international/player/?player_id=${encodeURIComponent(id)}`;
+      link.href = playerProfileUrl(id, "international");
     } else subject.textContent = name || "--";
     tr.appendChild(subject);
     if (seasonal) appendText(tr, "td", `${entry.season ?? "--"}`);

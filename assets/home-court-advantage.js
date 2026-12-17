@@ -15,7 +15,8 @@ const {
   showElementStatus = () => {},
   statPrefersLowerValue = () => false,
   syncResponsiveTable = () => {},
-  updateSurfaceCitation = () => {}
+  updateSurfaceCitation = () => {},
+  unwrapValue = (value) => value
 } = window.NetballStatsUI || {};
 const {
   trackEvent = () => {}
@@ -107,21 +108,6 @@ function renderHomeEdgeCitation() {
     ready ? buildHomeEdgeCitationText() : "",
     { visible: ready }
   );
-}
-
-function unwrapValue(value) {
-  if (Array.isArray(value)) {
-    if (!value.length) {
-      return null;
-    }
-    return value.length === 1 ? unwrapValue(value[0]) : value;
-  }
-
-  if (value && typeof value === "object" && !Array.isArray(value) && !Object.keys(value).length) {
-    return null;
-  }
-
-  return value;
 }
 
 function scalarNumber(value) {
