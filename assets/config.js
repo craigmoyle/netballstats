@@ -866,7 +866,8 @@
     { href: "/international/players/", label: "Players" },
     { href: "/international/query/", label: "Ask the stats" },
     { href: "/international/compare/", label: "Compare" },
-    { href: "/changelog/", label: "Changelog" }
+    { href: "/changelog/", label: "Changelog" },
+    { href: "/ideas/", label: "Ideas" }
   ]);
 
   function getSiteMode(pathname = window.location.pathname) {
@@ -1143,6 +1144,9 @@
       nav.addEventListener("click", (event) => {
         const link = event.target.closest(".page-nav__mode-link[data-site-mode-target]");
         if (!link) {
+          if (event.target.closest(".page-nav__mode-link") && navRouteForPath(window.location.pathname) === "/changelog/") {
+            event.preventDefault();
+          }
           return;
         }
 
