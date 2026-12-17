@@ -34,7 +34,8 @@ for (const relativePath of pages) {
 
   assert.equal((html.match(/<h1\b/g) || []).length, 1, `${relativePath} must expose one primary heading`);
   assert.ok(nav, `${relativePath} is missing the shared page nav`);
-  assert.doesNotMatch(nav, /href="\/(?:ideas|changelog)\//, `${relativePath} nav should stay focused on archive routes`);
+  assert.doesNotMatch(nav, /href="\/ideas\//, `${relativePath} nav should stay focused on archive routes`);
+  assert.match(nav, /href="\/changelog\/"/, `${relativePath} nav must link to Changelog`);
   assert.match(html, /class="page-shell site-footer"/, `${relativePath} is missing the shared source footer`);
   assert.match(html, /Source and scope/, `${relativePath} footer must identify source and scope`);
 }

@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Pin first-party actions by commit SHA to guard against mutable-tag abuse.
-      # actions/checkout v6 — https://github.com/actions/checkout/commits/v6
+      # actions/checkout v7.0.1 — https://github.com/actions/checkout/commits/v7
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       # Check if API code changed; skip scan if not (optimization for frontend-only PRs).
@@ -72,7 +72,7 @@ jobs:
           echo '{"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "Trivy", "version": "0.69.3"}}, "results": []}]}' > trivy-results.sarif
 
       # github/codeql-action is a first-party GitHub action; pinned by commit SHA.
-      # v4 tag object d4b3ca9 → commit c10b806
+      # v4.39.6 tag object ffc7fcb → commit 8195958
       # https://github.com/github/codeql-action/commits/v4
       # Always upload (even empty result) so the check always reports a status.
       - name: Upload Trivy scan results

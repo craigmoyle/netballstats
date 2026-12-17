@@ -99,6 +99,10 @@ try {
           await reachableInViewport(link, `${label} no-JS keyboard ${await link.innerText()}`);
         }
         await nojs.keyboard.press('Tab');
+        const nojsChangelog = nojs.locator('.page-nav__link[href="/changelog/"]');
+        assert.ok(await nojsChangelog.evaluate((el) => document.activeElement === el), `${label} no-JS changelog Tab order`);
+        await reachableInViewport(nojsChangelog, `${label} no-JS changelog`);
+        await nojs.keyboard.press('Tab');
         assert.ok(await nojs.locator('#theme-toggle').evaluate((el) => document.activeElement === el), `${label} no-JS theme Tab order`);
       }
       await nojs.close();
@@ -121,7 +125,12 @@ try {
             await reachableInViewport(link, `${label} ${theme} ${await link.innerText()}`);
           }
           await page.keyboard.press('Tab');
+          const changelog = page.locator('.page-nav__link[href="/changelog/"]');
+          assert.ok(await changelog.evaluate((el) => document.activeElement === el), `${label} ${theme} changelog Tab order`);
+          await reachableInViewport(changelog, `${label} ${theme} changelog`);
+          await page.keyboard.press('Tab');
           assert.ok(await page.locator('#theme-toggle').evaluate((el) => document.activeElement === el), `${label} ${theme} theme Tab order`);
+          await page.keyboard.press('Shift+Tab');
           await page.keyboard.press('Shift+Tab');
           await page.keyboard.press('Escape');
           assert.ok(await tools.evaluate((el) => document.activeElement === el), `${label} ${theme} Escape returns focus`);
