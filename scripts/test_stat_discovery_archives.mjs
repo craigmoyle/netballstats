@@ -42,6 +42,7 @@ try {
   let realisticResults = false;
   let internationalCompetitions = [{ competition_name: 'Cup', seasons: [2025] }, { competition_name: 'Series', seasons: [2024] }];
   let delayPlayer = false;
+  let multiNationTrend = false;
   let releasePlayer;
   const stats = ['points', 'goals', 'netPoints', 'feeds', 'goalAssists', 'intercepts'];
   await page.route('**/*', async (route) => {
@@ -50,10 +51,23 @@ try {
     if (!url.pathname.startsWith('/api/')) return route.continue();
     calls.push(url.href);
     if (url.pathname === '/api/meta') return route.fulfill({ json: { seasons: [2025, 2024], default_season: 2025, teams: [{ squad_id: 1, squad_name: 'Club' }], team_stats: stats, player_stats: stats } });
-    if (url.pathname === '/api/international/meta') return route.fulfill({ json: { seasons: [2025, 2024, 2023], competitions: internationalCompetitions, team_stats: stats, player_stats: stats, match_count: 1, player_count: 1, team_count: 1 } });
+    if (url.pathname === '/api/international/meta') return route.fulfill({ json: { seasons: [2025, 2024, 2023], competitions: internationalCompetitions, team_stats: stats, player_stats: stats, match_count: 1, player_count: 1, team_count: 2, nation_count: 1 } });
     if (url.pathname === '/api/summary') return route.fulfill({ json: { total_matches: 1, total_teams: 1, total_players: 1, total_goals: 1, refreshed_at: '2025-01-01' } });
     if (url.pathname === '/api/international/matches') return route.fulfill({ json: { matches: [] } });
+    if (multiNationTrend && url.pathname === '/api/international/player-season-series') {
+      return route.fulfill({ json: { data: [
+        { player_id: 7, player_name: 'Example Player', season: 2024, total_value: 30, average_value: 15 },
+        { player_id: 7, player_name: 'Example Player', squad_id: 2, squad_name: 'England', season: 2025, total_value: 22, average_value: 11 },
+        { player_id: 8, player_name: 'Example Player', squad_id: 1, squad_name: 'Australia', season: 2024, total_value: 12, average_value: 6 },
+        { player_id: 8, player_name: 'Example Player', squad_id: 2, squad_name: 'England', season: 2025, total_value: 13, average_value: 6.5 },
+        { player_id: 9, player_name: 'Solo Player', squad_id: 1, squad_name: 'Australia', season: 2024, total_value: 8, average_value: 8 },
+        { player_id: 9, player_name: 'Solo Player', squad_id: 1, squad_name: 'Australia', season: 2025, total_value: 9, average_value: 9 }
+      ] } });
+    }
     if (url.pathname === '/api/international/leaders') {
+      if (multiNationTrend && url.searchParams.get('type') === 'player') {
+        return route.fulfill({ json: { leaders: [{ player_id: 7, player_name: 'Example Player', squad_id: null, squad_name: null, total_value: 52, match_count: 4 }] } });
+      }
       if (failTeam && url.searchParams.get('type') === 'team') return route.fulfill({ status: 503, json: { error: 'failed' } });
       if (delayPlayer && url.searchParams.get('type') === 'player') {
         delayPlayer = false;
@@ -92,6 +106,7 @@ try {
     assert.match(await id('archive-filter-chips').textContent(), /All seasons.*Team:.*Player:/);
     assert.equal(new URL(page.url()).searchParams.get('seasons'), 'all');
     if (!prefix) assert.equal(await id('player-stat').inputValue(), 'netPoints');
+    else assert.equal((await page.locator('#int-summary-teams').textContent()).trim(), '1', 'Nation count must not count duplicate source team IDs');
     await page.locator(`[data-${prefix}season-action="latest"]`).click();
     await page.waitForFunction(() => new URL(location.href).searchParams.get('seasons') === '2025');
     await page.locator(`[data-${prefix}season-action="all"]`).click();
@@ -266,6 +281,26 @@ try {
   await page.waitForFunction(() => document.querySelector('#int-competition-choices input[value="Cup"]'));
   assert.equal(await page.locator('#int-competition-filter-field').evaluate((el) => el.hidden), false, 'A single named competition must still be selectable');
   assert.equal(await page.locator('#int-competition-choices input:checked').count(), 0);
+
+  multiNationTrend = true;
+  await page.goto(base + '/international/?seasons=2024,2025', { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.querySelector('#int-player-leaders-body')?.textContent.includes('Multiple nations'));
+  await page.locator('[data-panel="player-leaders"][data-view-mode="chart"]').click();
+  await page.locator('#int-player-trend-chart svg').waitFor();
+  const trendDescription = await page.locator('#int-player-trend-chart-description').textContent();
+  assert.match(trendDescription, /3 series shown/, 'Each player ID needs one career series');
+  const paths = page.locator('#int-player-trend-chart .chart-series-line');
+  assert.equal(await paths.count(), 3);
+  assert.equal(await paths.locator('title').allTextContents().then((titles) => titles.filter((title) => title === 'Example Player · Multiple nations').length), 2);
+  assert.ok((await paths.locator('title').allTextContents()).includes('Solo Player · Australia'));
+  const dots = await page.locator('#int-player-trend-chart .chart-dot title').allTextContents();
+  assert.ok(dots.includes('Example Player · Multiple nations • 2024: 30'));
+  assert.ok(dots.includes('Example Player · Multiple nations • 2025: 22'));
+  assert.ok(dots.includes('Example Player · Multiple nations • 2024: 12'));
+  const colours = await paths.evaluateAll((els) => els.map((el) => el.getAttribute('stroke')));
+  assert.equal(new Set(colours).size, 3, 'Combined series and single-nation series need distinct colours');
+  assert.ok(!['#00843D', '#C60C30'].includes(colours[0]), 'Combined series must not use a national colour');
+  assert.equal(colours[2], '#00843D', 'Single-nation series retains its national colour');
 
   for (const [prefix, route] of [['', '/'], ['int-', '/international/']]) {
     for (const motion of ['reduce', 'no-preference']) {

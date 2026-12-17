@@ -58,7 +58,7 @@ try {
   assert.deepEqual(career, [["Goals", "10", "3.33", "3"], ["Goal Attempts", "14", "4.67", "3"]]);
   const heads = await page.locator("#season-stats-head th").evaluateAll((cells) =>
     cells.map((cell) => cell.title || cell.textContent));
-  assert.deepEqual(heads, ["Season", "Clubs", "Games", "Goals", "Goal Attempts"]);
+  assert.deepEqual(heads, ["Season", "Teams", "Games", "Goals", "Goal Attempts"]);
   const seasonRows = () => page.locator("#season-stats-body tr").evaluateAll((rows) =>
     rows.map((row) => Array.from(row.cells, (cell) => cell.textContent)));
   assert.deepEqual(await seasonRows(), [

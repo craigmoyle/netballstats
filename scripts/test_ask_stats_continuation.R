@@ -577,7 +577,7 @@ main <- function() {
   compile_ask_stats_builder <<- real_compiler
   stopifnot(forged_result$status == 400L, length(forged_result$sql) == 1L, is.null(forged_result$result$rows))
   DBI::dbWithTransaction(writer, {
-    DBI::dbExecute(writer, "UPDATE international_teams SET squad_nickname='Diamonds' WHERE squad_id=902")
+    DBI::dbExecute(writer, "UPDATE public_senior_womens_national_sides SET nation='Australia', display_name='Australian Diamonds' WHERE application_source='fixture' AND squad_id=902")
     DBI::dbExecute(writer, "INSERT INTO ask_stats_version_history VALUES ('international', repeat('9',64))")
     DBI::dbExecute(writer, "UPDATE ask_stats_versions SET token=repeat('9',64) WHERE domain='international'")
   })
@@ -585,7 +585,7 @@ main <- function() {
   stopifnot(ambiguous_score$status == 400L, ambiguous_score$result$code == "ambiguous",
     ambiguous_score$result$field == "entities.1.name", length(ambiguous_score$sql) == 1L)
   DBI::dbWithTransaction(writer, {
-    DBI::dbExecute(writer, "UPDATE international_teams SET squad_nickname='Silver Ferns' WHERE squad_id=902")
+    DBI::dbExecute(writer, "UPDATE public_senior_womens_national_sides SET nation='New Zealand', display_name='New Zealand' WHERE application_source='fixture' AND squad_id=902")
     DBI::dbExecute(writer, "INSERT INTO ask_stats_version_history VALUES ('international', repeat('8',64))")
     DBI::dbExecute(writer, "UPDATE ask_stats_versions SET token=repeat('8',64) WHERE domain='international'")
   })
@@ -684,7 +684,7 @@ main <- function() {
   warm_plan <- DBI::dbGetQuery(writer, paste("EXPLAIN (ANALYZE, TIMING OFF)", warm$sql[[1]]))[[1]]
   stopifnot(warm$status == 200L, length(warm$sql) == 2L,
     any(grepl("One-Time Filter", warm_plan, fixed = TRUE)),
-    all(vapply(c("international_players", "international_teams", "international_matches", "international_player_match_stats"),
+    all(vapply(c("international_players", "international_matches", "international_player_match_stats"),
       function(table) any(grepl(table, warm_plan, fixed = TRUE) & grepl("never executed", warm_plan, fixed = TRUE)), logical(1))))
   domestic_question <- list(domain = "domestic", question = "What was Alex Archer's highest points in a match in 2025?")
   stopifnot(request(domestic_question)$result$action == "answer")
@@ -717,6 +717,23 @@ main <- function() {
     stopifnot(changed$status == 409L, length(changed$sql) == 2L,
       is.null(changed$result$answer), is.null(changed$result$rows), is.null(before_evidence))
   }
+  # Classification and generation must change atomically, so a warm catalogue cannot
+  # be used to answer against a different set of public matches.
+  scope_race <- list(domain = "international", draft = scores)
+  stopifnot(request(scope_race)$result$action == "answer")
+  DBI::dbExecute(writer, "INSERT INTO ask_stats_version_history VALUES ('international', lpad('20001',64,'0')), ('international', lpad('20002',64,'0'))")
+  before_evidence <- function() DBI::dbWithTransaction(writer, {
+    DBI::dbExecute(writer, "DELETE FROM public_senior_womens_national_sides WHERE application_source='fixture' AND squad_id=901")
+    DBI::dbExecute(writer, "UPDATE ask_stats_versions SET token=lpad('20001',64,'0') WHERE domain='international'")
+  })
+  changed_scope <- request(scope_race)
+  stopifnot(changed_scope$status == 409L, length(changed_scope$sql) == 2L,
+    is.null(changed_scope$result$answer), is.null(changed_scope$result$rows), is.null(before_evidence))
+  DBI::dbWithTransaction(writer, {
+    DBI::dbExecute(writer, "INSERT INTO public_senior_womens_national_sides VALUES ('fixture',901,'Australian Diamonds','Australia',901,'Australian Diamonds')")
+    DBI::dbExecute(writer, "UPDATE ask_stats_versions SET token=lpad('20002',64,'0') WHERE domain='international'")
+  })
+
   # Isolate the trusted and untrusted team-stat rows for this continuation test.
   DBI::dbExecute(writer, "UPDATE international_matches SET stats_source=NULL")
   DBI::dbExecute(writer, "UPDATE international_matches SET stats_source='teamStats' WHERE match_id=8802")

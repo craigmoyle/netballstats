@@ -47,7 +47,8 @@ for (const relativePath of domesticPages) {
 
 for (const relativePath of internationalPages) {
   const html = readFileSync(path.join(repoRoot, relativePath), "utf8");
-  assert.match(html, /available international catalogues/, `${relativePath} must state the bounded international scope`);
+  assert.match(html, /senior women's national-team fixtures identified in selected Champion Data catalogues/, `${relativePath} must state the senior national-team scope`);
+  assert.match(html, /archive coverage may be incomplete/, `${relativePath} must state that archive coverage is incomplete`);
   assert.doesNotMatch(html, /href="\/round\//, `${relativePath} must not expose domestic round routes`);
   assert.doesNotMatch(html, /class="page-nav__more"/, `${relativePath} must retain the intentionally smaller nav`);
 }

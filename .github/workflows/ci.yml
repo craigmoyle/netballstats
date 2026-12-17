@@ -107,7 +107,17 @@ jobs:
             -e PGHOST=127.0.0.1 -e PGPORT=5432 \
             -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
             -e ASK_STATS_TEST_PGDATABASE=netballstats \
+            netballstats-api:ci Rscript scripts/test_ask_stats_continuation.R
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 \
+            -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
+            -e ASK_STATS_TEST_PGDATABASE=netballstats \
             netballstats-api:ci Rscript scripts/test_international_provenance.R
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 \
+            -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
+            -e ASK_STATS_TEST_PGDATABASE=netballstats \
+            netballstats-api:ci Rscript scripts/test_international_scope_postgres.R
 
       - name: Run database-free R correctness suites
         run: |
@@ -119,6 +129,10 @@ jobs:
           docker run --rm netballstats-api:ci Rscript scripts/benchmark_ask_stats_catalog.R --self-test
           docker run --rm netballstats-api:ci Rscript scripts/test_international_refresh.R
           docker run --rm netballstats-api:ci Rscript scripts/test_international_provenance.R
+          docker run --rm netballstats-api:ci Rscript scripts/test_international_scope.R
+          docker run --rm netballstats-api:ci Rscript scripts/test_check_international_scope.R
+          docker run --rm netballstats-api:ci Rscript scripts/test_international_meta_cache.R
+          docker run --rm netballstats-api:ci Rscript scripts/test_international_scope_health.R
           docker run --rm netballstats-api:ci Rscript scripts/build_international_database_test.R
           docker run --rm netballstats-api:ci Rscript scripts/test_build_database_memory_guard.R
           docker run --rm netballstats-api:ci Rscript scripts/test_player_reference_data.R

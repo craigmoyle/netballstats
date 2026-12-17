@@ -8,9 +8,10 @@ source("R/ask_stats_runtime.R")
 source("scripts/fixtures/ask-stats-unit-query-seam.R")
 source("R/ask_stats_international_seasonal.R")
 source("R/ask_stats_builder.R")
+source("R/ask_stats_rankings.R")
 
 definitions <- parse("api/plumber.R")
-for (name in c("json_scalar", "record_to_scalars", "rows_to_records")) {
+for (name in c("json_scalar", "record_to_scalars", "rows_to_records", "ask_stats_handoff_prefill", "api_log")) {
   definition <- Filter(function(e) is.call(e) && identical(e[[1]], as.name("<-")) && identical(e[[2]], as.name(name)), definitions)
   stopifnot(length(definition) == 1L)
   eval(definition[[1]], .GlobalEnv)
@@ -35,8 +36,9 @@ main <- function() {
     })
   }
   statements <- 0L
-  .seasonal_trace <<- function() { statements <<- statements + 1L }
-  trace("dbSendQuery", signature = "PqConnection", where = asNamespace("DBI"), tracer = quote(.seasonal_trace()), print = FALSE)
+  sql_trace <- character()
+  .seasonal_trace <<- function(sql) { statements <<- statements + 1L; sql_trace <<- c(sql_trace, sql) }
+  trace("dbSendQuery", signature = "PqConnection", where = asNamespace("DBI"), tracer = quote(.seasonal_trace(statement)), print = FALSE)
   on.exit({ untrace("dbSendQuery", signature = "PqConnection", where = asNamespace("DBI")); rm(.seasonal_trace, envir = .GlobalEnv) }, add = TRUE)
   catalog <- load_ask_stats_catalog(conn, "international")
   plan_for <- function(question) {
@@ -48,6 +50,16 @@ main <- function() {
   compare_question <- "Compare Australia's and England's match scores in the 2023 World Cup."
   trend <- plan_for(trend_question)
   comparison <- plan_for(compare_question)
+  stopifnot(!9099L %in% catalog$players$id, !any(c(904L, 905L) %in% catalog$teams$id),
+    !any(2031:2034 %in% catalog$seasons), !"Fixture School" %in% catalog$competitions)
+  # Bypass preflight to check that even stale plans cannot expose excluded fixtures.
+  DBI::dbExecute(conn, "INSERT INTO international_team_match_stats (squad_id,match_id,season,squad_name,stat,match_value) VALUES (901,8891,2031,'Australian Schoolgirls','intercepts',9999)")
+  excluded_trend <- trend; excluded_trend$seasons <- 2031L
+  excluded_comparison <- comparison; excluded_comparison$seasons <- 2031L; excluded_comparison$competition <- "Fixture School"
+  for (p in list(excluded_trend, excluded_comparison)) {
+    out <- ask_stats_international_seasonal_response(conn, p, catalog)
+    stopifnot(out$summary$match_count == 0L, !length(out$rows), !length(out$seasonal_results))
+  }
   run <- function(plan, question) {
     statements <<- 0L
     stopifnot(isTRUE(ask_stats_international_seasonal_supported(plan, question, catalog)), statements == 0L)
@@ -251,6 +263,93 @@ main <- function() {
   a <- run(trend, trend_question)
   stopifnot(a$summary$match_count == 0L, length(a$rows) == 0L, length(a$seasonal_results) == 0L,
     grepl("no recorded data", a$answer), grepl("missing data is not zero", a$answer, ignore.case = TRUE))
+  # Source IDs differ for both nations; aliases and every evidence path use the pinned country ID.
+  for (sql in c(
+    "DELETE FROM international_matches WHERE match_id=21002",
+    "UPDATE public_senior_womens_national_sides SET canonical_id=811 WHERE nation='Australia'",
+    "INSERT INTO public_senior_womens_national_sides VALUES ('fixture',811,'Australia','Australia',811,'Australian Diamonds'),('second',811,'Australia','Australia',811,'Australian Diamonds'),('second',8716,'Australian Diamonds','Australia',811,'Australian Diamonds'),('second',8717,'Silver Ferns','New Zealand',902,'New Zealand')",
+    "INSERT INTO international_teams VALUES (811,'Australia',NULL,'AUS'),(8716,'Australian Diamonds','Diamonds','AUS'),(8717,'Silver Ferns','Silver Ferns','NZL')",
+    "INSERT INTO international_matches (match_id,season,round_number,game_number,competition_name,match_type,match_status,home_squad_id,home_squad_name,away_squad_id,away_squad_name,home_score,away_score,local_start_time,utc_start_time,stats_source,player_stats_source) VALUES (31001,2027,1,1,'Netball World Cup','international','complete',811,'Australia',902,'New Zealand',62,50,'2027-01-01','2027-01-01','teamStats','playerStats'), (31002,2027,1,2,'Netball World Cup','international','complete',8717,'Silver Ferns',8716,'Australian Diamonds',55,99,'2027-01-02','2027-01-02','teamStats','playerStats'), (31003,2028,1,1,'Netball World Cup','international','complete',811,'Australia',8717,'Silver Ferns',80,70,'2028-01-01','2028-01-01','teamStats','playerStats'), (31004,2027,1,3,'Netball World Cup','international','complete',811,'Australia',8716,'Australian Diamonds',999,1,'2027-01-03','2027-01-03','teamStats','playerStats'), (31005,2027,1,4,'Netball World Cup','international','complete',811,'Australian Schoolgirls',902,'New Zealand',999,1,'2027-01-04','2027-01-04','teamStats','playerStats')",
+    "UPDATE international_matches SET application_source='second' WHERE match_id IN (31002,31003,31004)",
+    "INSERT INTO international_team_match_stats (squad_id,match_id,season,squad_name,stat,match_value) VALUES (811,31001,2027,'Australia','intercepts',10),(8716,31002,2027,'Australian Diamonds','intercepts',20),(811,31003,2028,'Australia','intercepts',30),(811,31004,2027,'Australia','intercepts',999),(811,31005,2027,'Australian Schoolgirls','intercepts',999)",
+    "INSERT INTO international_player_match_participation (player_id,match_id,squad_id,season,quarters_played,minutes_played) VALUES (9010,31001,811,2027,4,60),(9010,31002,8716,2027,4,60),(9010,31003,811,2028,4,60),(9010,31004,811,2027,4,60),(9010,31005,811,2027,4,60)",
+    "INSERT INTO international_player_match_stats (player_id,match_id,squad_id,season,squad_name,stat,match_value) VALUES (9010,31001,811,2027,'Australia','netPoints',62),(9010,31002,8716,2027,'Australian Diamonds','netPoints',99),(9010,31003,811,2028,'Australia','netPoints',80),(9010,31004,811,2027,'Australia','netPoints',999),(9010,31005,811,2027,'Australian Schoolgirls','netPoints',999),(9010,31001,811,2027,'Australia','goalAssists',10),(9010,31002,8716,2027,'Australian Diamonds','goalAssists',20)",
+    "INSERT INTO ask_stats_version_history VALUES ('international',repeat('e',64)),('international',repeat('f',64))",
+    "UPDATE ask_stats_versions SET token=repeat('e',64) WHERE domain='international'")) DBI::dbExecute(conn, sql)
+  context <- new.env(parent = emptyenv()); context$domain <- 'international'; context$used <- 0L
+  statements <- 0L
+  canonical <- load_ask_stats_catalog(conn, 'international', context)
+  stopifnot(statements == 1L, context$used == 1L,
+    sum(canonical$teams$id == 811L) == 1L, !8716L %in% canonical$teams$id,
+    all(c('Australia','Australian Diamonds','Diamonds') %in% canonical$teams$aliases[[which(canonical$teams$id == 811L)]]),
+    'Silver Ferns' %in% canonical$teams$aliases[[which(canonical$teams$id == 902L)]])
+  australia <- list(type='team', id=811L, name='Australian Diamonds')
+  nz <- list(type='team', id=902L, name='New Zealand')
+  score_plan <- list(entity=australia, opponent=nz, measure='team_match_score', ranking='highest', seasons=2027L)
+  score <- ask_stats_match_score_rows(conn, 'international', score_plan, context)
+  stopifnot(statements == 2L, context$used == 2L, score$total_value[[1]] == 99,
+    score$season[[1]] == 2027L, score$match_id[[1]] == 31002L, score$entity_id[[1]] == 811L,
+    score$opponent_id[[1]] == 902L, score$entity_name[[1]] == 'Australian Diamonds', score$opponent_name[[1]] == 'New Zealand',
+    setequal(score$match_id, c(31001L,31002L)))
+  score_plan$seasons <- integer()
+  all_time <- ask_stats_match_score_rows(conn, 'international', score_plan)
+  stopifnot(all_time$total_value[[1]] == 99, all_time$season[[1]] == 2027L, all_time$match_id[[1]] == 31002L)
+  wins <- list(shape='team_wins', entity=australia, opponent=nz, measure='wins', ranking='highest', seasons=2027L)
+  count <- ask_stats_team_count_rows(conn, 'international', wins)
+  stopifnot(count$match_count == 2L, count$recorded_match_count == 2L,
+    all(count$rows$entity_id == 811L), all(count$rows$opponent_id == 902L))
+  wins$shape <- 'threshold_count'; wins$measure <- 'team_match_score'; wins$comparator <- '>='; wins$threshold <- 90
+  count <- ask_stats_team_count_rows(conn, 'international', wins)
+  stopifnot(count$match_count == 1L, count$rows$match_id[[1]] == 31002L)
+  player <- list(entity=list(type='player',id=9010L,name='Liz Watson'), team_filter=australia, opponent=nz,
+    measure='netPoints', ranking='highest', seasons=2027L, comparator='>=', threshold=60)
+  records <- ask_stats_player_match_record_rows(conn, 'international', player)
+  threshold <- ask_stats_threshold_match_rows(conn, 'international', player)
+  stopifnot(setequal(records$match_id, c(31001L,31002L)), records$total_value[[1]] == 99,
+    all(records$team_name == 'Australian Diamonds'), all(records$opponent_name == 'New Zealand'),
+    threshold$match_count[[1]] == 2L, threshold$recorded_match_count[[1]] == 2L)
+  p <- comparison; p$entities <- list(australia,nz); p$entity <- australia; p$seasons <- 2027L
+  compared <- ask_stats_international_seasonal_response(conn, p, canonical)
+  stopifnot(compared$summary$match_count == 4L, compared$seasonal_results[[1]]$entity_id == 811L,
+    compared$seasonal_results[[1]]$total_value == 161, compared$seasonal_results[[2]]$total_value == 105,
+    all(vapply(compared$rows, function(r) r$match_id %in% c(31001L,31002L), logical(1))))
+  p <- trend; p$entity <- australia; p$seasons <- 2027L
+  trended <- ask_stats_international_seasonal_response(conn, p, canonical)
+  stopifnot(trended$summary$match_count == 2L, trended$seasonal_results[[1]]$total_value == 30,
+    all(vapply(trended$rows, function(r) r$squad_id == 811L && r$squad_name == 'Australian Diamonds', logical(1))))
+  # Exercise the public route, including the rankings path and its statement budget.
+  statements <- 0L; sql_trace <- character()
+  wire <- ask(list(postBody=jsonlite::toJSON(list(domain='international', question="What was Australia's highest match score in the 2027 Netball World Cup?"), auto_unbox=TRUE)), new.env())
+  stopifnot(statements == 2L, length(sql_trace) == 2L,
+    grepl('WITH gate AS MATERIALIZED', sql_trace[[1]], fixed=TRUE),
+    grepl('ask_guard_token', sql_trace[[2]], fixed=TRUE),
+    !any(grepl('What was Australia', sql_trace, fixed=TRUE)),
+    wire$query_budget$used == 2L, wire$action == 'answer',
+    wire$rows[[1]]$total_value == 99, wire$rows[[1]]$squad_id == 811L,
+    identical(unlist(wire$scope$seasons), 2027L))
+  statements <- 0L
+  wire <- ask(list(postBody=jsonlite::toJSON(list(domain='international', question='Who had the most goal assists for the Diamonds in 2027?'), auto_unbox=TRUE)), new.env())
+  stopifnot(statements == 2L, wire$query_budget$used == 2L, wire$action == 'answer',
+    wire$results[[1]]$total_value == 30, wire$results[[1]]$player_name == 'Liz Watson',
+    all(vapply(wire$rows, function(r) r$team_name == 'Australian Diamonds', logical(1))))
+  statements <- 0L
+  all_wire <- ask(list(postBody=jsonlite::toJSON(list(domain='international', question="What was Australia's highest match score?"), auto_unbox=TRUE)), new.env())
+  stopifnot(statements == 2L, all_wire$action == 'answer', all_wire$rows[[1]]$total_value == 99,
+    identical(unlist(all_wire$scope$seasons), canonical$seasons))
+  missing <- "How many times did Australia beat New Zealand in 2035?"
+  statements <- 0L; sql_trace <- character()
+  first <- ask(list(postBody=jsonlite::toJSON(list(domain='international', question=missing), auto_unbox=TRUE)), new.env())
+  second <- ask(list(postBody=jsonlite::toJSON(list(domain='international', question=missing, clarification_used=TRUE, continuation=first$continuation), auto_unbox=TRUE)), new.env())
+  draft <- list(shape='team_wins', entity=list(type='team', name='Australia'), opponent=list(type='team', name='Silver Ferns'), measure='wins', seasons=list(2027L))
+  third <- ask(list(postBody=jsonlite::toJSON(list(domain='international', draft=draft, continuation=second$continuation), auto_unbox=TRUE, null='null')), new.env())
+  stopifnot(first$action == 'clarify', second$action == 'builder', third$action == 'answer',
+    statements == 3L, length(sql_trace) == 3L, grepl('ask_guard_token', sql_trace[[3]], fixed=TRUE),
+    !any(grepl(missing, sql_trace, fixed=TRUE)), third$query_budget$used == 3L, third$summary$match_count == 2L,
+    setequal(vapply(third$rows, `[[`, integer(1), 'match_id'), c(31001L,31002L)))
+  # A previously loaded generation cannot run evidence after the policy changes.
+  DBI::dbExecute(conn, "UPDATE ask_stats_versions SET token=repeat('f',64) WHERE domain='international'")
+  stale <- tryCatch(ask_stats_match_score_rows(conn, 'international', score_plan, context), error=identity)
+  stopifnot(inherits(stale, 'ask_stats_stale'), context$used == 3L)
   cat("International seasonal PostgreSQL checks passed.\n")
 }
 main()

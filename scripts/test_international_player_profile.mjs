@@ -67,6 +67,17 @@ for (const season of profile.seasons) {
   assert.equal(season.stats.has("points"), false);
 }
 
+const overlapping = config.normaliseProfile({ stats: {
+  games_played: 2,
+  season_teams: [
+    { season: 2024, squad_id: 11, squad_name: "Diamonds", games: 2, season_games: 2 },
+    { season: 2024, squad_id: 22, squad_name: "Roses", games: 1, season_games: 2 },
+    { season: 2023, squad_id: 11, squad_name: "Diamonds", games: 1, season_games: 1 }
+  ]
+} }, helpers);
+assert.equal(overlapping.overview.teams, 2);
+assert.equal(overlapping.seasons[0].games, 2);
+
 const legacyProfile = config.normaliseProfile({
   player: { player_id: 2, player_name: "Earlier Player" },
   stats: { seasons: { 2019: [
