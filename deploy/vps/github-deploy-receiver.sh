@@ -148,6 +148,22 @@ if ! cp -a "$work/source" /opt/netball/netballstats; then
   mv -T "$backup" /opt/netball/netballstats
   exit 1
 fi
+backup_env=""
+if [[ -e /opt/netball/stats.env || -L /opt/netball/stats.env ]]; then
+  if [[ ! -f /opt/netball/stats.env || -L /opt/netball/stats.env ]]; then
+    rm -rf /opt/netball/netballstats
+    mv -T "$backup" /opt/netball/netballstats
+    echo 'Unsafe existing stats.env.' >&2
+    exit 1
+  fi
+  backup_env="$backup/stats.env.previous"
+  if ! cp -a /opt/netball/stats.env "$backup_env" || ! chmod 0600 "$backup_env"; then
+    rm -rf /opt/netball/netballstats
+    mv -T "$backup" /opt/netball/netballstats
+    echo 'Could not back up existing stats.env.' >&2
+    exit 1
+  fi
+fi
 if ! install -o root -g root -m 0600 "$work/stats.env" /opt/netball/stats.env; then
   echo "Environment installation failed. Previous source retained at $backup; reconcile source and env before retrying." >&2
   exit 1
@@ -155,8 +171,17 @@ fi
 
 if ! env -i PATH="$PATH" NETBALL_STATS_DEPLOY_COMMIT="$commit" NETBALL_STATS_DEPLOY_LOCK_FD=9 \
   /opt/netball/netballstats/deploy/vps/deploy.sh deploy; then
+  if [[ -n $backup_env && -f $backup_env ]] && ! install -o root -g root -m 0600 "$backup_env" /opt/netball/stats.env; then
+    echo "Deployment failed and previous stats.env could not be restored. Previous source retained at $backup." >&2
+    exit 1
+  fi
   echo "Deployment failed. Previous source retained at $backup." >&2
   exit 1
 fi
+
+backup_list=$(ls -1dt /opt/netball/netballstats-pre-* 2>/dev/null || true)
+for old_backup in $(printf '%s\n' "$backup_list" | tail -n +6); do
+  [[ -n $old_backup ]] && rm -rf -- "$old_backup"
+done
 
 echo "Deployed commit $commit; previous source retained at $backup."

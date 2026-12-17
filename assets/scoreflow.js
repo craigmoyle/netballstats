@@ -66,6 +66,8 @@ const elements = {
   teamTable: document.getElementById("scoreflow-team-table"),
   teamBody: document.getElementById("scoreflow-team-body"),
   glossary: document.getElementById("scoreflow-glossary"),
+  heroLabel: document.getElementById("scoreflow-hero-label"),
+  heroSummary: document.getElementById("scoreflow-hero-summary"),
   citation: document.getElementById("scoreflow-citation"),
   citationText: document.getElementById("scoreflow-citation-text"),
   citationCopy: document.getElementById("scoreflow-citation-copy")
@@ -211,13 +213,6 @@ function sortKeyForMetric(metric) {
     won_trailing_most: "won_trailing_most"
   };
   return map[metric] || "total_seconds_leading";
-}
-
-function formatSeconds(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n) || n == null) return "—";
-  const mins = Math.floor(n / 60);
-  return `${formatNumber(mins)} min`;
 }
 
 function formatPercent(value) {
@@ -415,9 +410,32 @@ async function loadMetadata(retries = 1) {
   return meta;
 }
 
+function renderHeroSpotlight() {
+  if (!elements.heroLabel && !elements.heroSummary) return;
+
+  const lead = Array.isArray(state.gameRecords) ? state.gameRecords[0] : null;
+  if (!lead) {
+    if (elements.heroLabel) elements.heroLabel.textContent = "No featured script";
+    if (elements.heroSummary) elements.heroSummary.textContent = "Adjust the filters to find a scoreflow story.";
+    return;
+  }
+
+  const team = lead.squad_name || lead.squad_code || "Team";
+  const opponent = lead.opponent_name || lead.opponent_code || "Opponent";
+  const details = [];
+  if (lead.season != null) details.push(`${lead.season}`);
+  if (lead.round_number != null) details.push(`Rd ${lead.round_number}`);
+  const metricLabel = METRIC_SORT_LABELS[state.filters.metric] || "scoreflow";
+  if (elements.heroLabel) elements.heroLabel.textContent = `${team} vs ${opponent}`;
+  if (elements.heroSummary) {
+    elements.heroSummary.textContent = `${details.length ? `${details.join(" · ")} · ` : ""}Top story by ${metricLabel}.`;
+  }
+}
+
 function renderAll() {
   updateMetaLine();
   updateRecordsHeading();
+  renderHeroSpotlight();
   renderRecordsTable();
   renderTeamSummaryTable();
   renderScoreflowCitation();
@@ -446,6 +464,7 @@ async function loadAndRender() {
     if (requestToken !== state.requestToken) return;
     state.gameRecords = null;
     state.teamSummary = null;
+    renderHeroSpotlight();
     renderMessageRow(elements.recordsBody, 8, "Scoreflow records unavailable. Try again shortly.", "Note");
     renderMessageRow(elements.teamBody, 5, "Team summary unavailable. Try again shortly.", "Note");
     if (elements.meta) elements.meta.textContent = "Scoreflow unavailable.";

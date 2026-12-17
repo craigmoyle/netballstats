@@ -256,6 +256,8 @@ try {
 
     await page.goto(`${origin}/query/`);
     const question = page.locator('#question-input');
+    assert.equal(await question.getAttribute('maxlength'), '500', `${label} question maxlength`);
+    assert.equal(await page.locator('#question-character-count').textContent(), '0 / 500 characters', `${label} question counter`);
     if (width <= 390) {
       await question.fill('Who had the most goal assists for the Vixens in 2024?');
       const fit = await question.evaluate((el) => ({ width: el.getBoundingClientRect().width, row: el.parentElement.getBoundingClientRect().width, scroll: el.scrollHeight, client: el.clientHeight }));
@@ -391,6 +393,8 @@ try {
     await page.locator('#player-picker-field').evaluate((el) => { el.style.display = 'none'; });
     assert.equal(await page.locator('#player-picker-field').isVisible(), false, `${label} other display conditions remain effective`);
     await page.goto(`${origin}/scoreflow/`);
+    await page.waitForFunction(() => document.getElementById("scoreflow-hero-label")?.textContent !== "Loading…");
+    assert.notEqual(await page.locator("#scoreflow-hero-label").innerText(), "Loading…", `${label} scoreflow hero resolves`);
     if (theme === 'light') {
       for (const [selector, minimum] of [['.scoreflow-hero h1', 3], ['.scoreflow-hero .intro-copy', 4.5], ['.scoreflow-hero .hero-aside strong', 4.5], ['.scoreflow-hero .hero-aside__label', 4.5]]) {
         const ratio = await textContrast(page.locator(selector));
@@ -407,6 +411,15 @@ try {
       assert.ok(await textContrast(footer) >= 4.5, `${label} footer focus contrast`);
     }
     await page.goto(`${origin}/`, { waitUntil: "networkidle" });
+    const seasonLabel = page.locator('label.season-choice').first();
+    await seasonLabel.waitFor();
+    await seasonLabel.focus();
+    await page.keyboard.press('Tab');
+    assert.notEqual(
+      await page.evaluate(() => document.activeElement?.type || ''),
+      'checkbox',
+      `${label} hidden season checkboxes stay out of Tab order`
+    );
     if (width <= 900) {
       await page.evaluate(() => {
         document.querySelector('#competition-season-panel').open = true;

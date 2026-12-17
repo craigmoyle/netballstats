@@ -11,7 +11,6 @@
     status: document.querySelector("#round-preview-status"),
     heroLabel: document.querySelector("#round-preview-hero-label"),
     heroSummary: document.querySelector("#round-preview-hero-summary"),
-    heading: document.querySelector("#round-preview-heading"),
     matchGrid: document.querySelector("#round-preview-match-grid")
   };
 
@@ -310,9 +309,6 @@
       if (elements.heroLabel) {
         elements.heroLabel.textContent = seasonLabel;
       }
-      if (elements.heading) {
-        elements.heading.textContent = seasonLabel;
-      }
       if (elements.heroSummary) {
         elements.heroSummary.textContent = payload.round_intro || "Fixtures and context for the next round.";
       }
@@ -331,9 +327,6 @@
       }
       if (elements.heroSummary) {
         elements.heroSummary.textContent = message;
-      }
-      if (elements.heading) {
-        elements.heading.textContent = "Round preview unavailable";
       }
 
       elements.matchGrid.replaceChildren();

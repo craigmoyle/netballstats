@@ -199,6 +199,9 @@ allowed_browser_page_types <- c(
   "scoreflow-archive",
   "league-composition",
   "round-preview",
+  "home-court-advantage",
+  "nwar",
+  "changelog",
   "international",
   "international-query",
   "international-compare",
@@ -294,12 +297,15 @@ telemetry_sanitise_properties <- function(properties) {
   }
 
   output <- list()
-  property_names <- names(properties) %||% character()
+  property_names <- head(names(properties) %||% character(), TELEMETRY_MAX_PROPERTIES * 4L)
   if (!length(property_names)) {
     return(output)
   }
 
   for (property_name in property_names) {
+    if (length(output) >= TELEMETRY_MAX_PROPERTIES) {
+      break
+    }
     if (!grepl("^[a-z0-9_]+$", property_name)) {
       next
     }
@@ -398,6 +404,9 @@ parse_browser_telemetry_request <- function(req) {
   raw_body <- req$postBody %||% ""
   if (!nzchar(raw_body)) {
     stop("Telemetry body is required.", call. = FALSE)
+  }
+  if (nchar(raw_body, type = "bytes") > TELEMETRY_MAX_BODY_BYTES) {
+    stop("Telemetry body must be 8 KB or smaller.", call. = FALSE)
   }
 
   parsed <- jsonlite::fromJSON(raw_body, simplifyVector = FALSE)
@@ -1146,6 +1155,9 @@ function(req, res) {
     res$status <- 204
     return(list())
   }
+  if (nchar(req$postBody %||% "", type = "bytes") > TELEMETRY_MAX_BODY_BYTES) {
+    return(json_error(res, 413L, "Telemetry body must be 8 KB or smaller."))
+  }
 
   result <- tryCatch({
     telemetry_request <- parse_browser_telemetry_request(req)
@@ -1193,6 +1205,9 @@ function(req, res) {
 function(req, res) {
   if (!enforce_feedback_rate_limit(req, res)) {
     return(list(error = "Feedback rate limit exceeded. Try again later."))
+  }
+  if (nchar(req$postBody %||% "", type = "bytes") > FEEDBACK_MAX_BODY_BYTES) {
+    return(json_error(res, 413L, "Request body must be 4 KB or smaller."))
   }
 
   result <- tryCatch({

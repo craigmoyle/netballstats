@@ -133,7 +133,11 @@ jobs:
               scripts/test_query_contract.R \
               scripts/test_ask_stats_interpreter.R \
               scripts/test_ask_stats_builder.R \
-              scripts/test_ask_stats_handoff.R \
+              scripts/test_archive_query_fixes.R \
+              scripts/test_query_expansion.R \
+              scripts/test_telemetry_sink.R \
+              scripts/test_telemetry_report.R \
+              scripts/test_dockerfile_dependencies.R \
               scripts/test_international_refresh.R \
               scripts/test_international_provenance.R \
               scripts/test_international_scope.R \

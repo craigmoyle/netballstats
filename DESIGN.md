@@ -177,14 +177,14 @@ Semantic `--light-*` tokens in `assets/styles.css` (`--light-teal-wash-5`, `--li
 
 ## 3. Typography: The Ledger Pairing
 
-**Display Font:** Teko (600 weight, condensed sans-serif)
+**Numeric Display Font:** Teko (600 weight, condensed sans-serif)
 **Body Font:** Fraunces (400–700 weight, optical-size variable serif, with Georgia fallback)
 **Label/Mono:** Fraunces for all UI labels; `ui-monospace, SFMono-Regular, Menlo, Consolas, monospace` for code and stat keys (see `typography.mono` in frontmatter).
 
 **Character:** `Teko` is number-weight, a condensed shouting font that earns its volume by appearing only at scale. `Fraunces` is editorial intelligence — a warmly-voiced serif that reads crisply at small sizes and with authority at large ones. The pairing avoids the hollow sports-site cliché of using one bold font for everything; instead, one font owns words, the other owns numbers.
 
 ### Hierarchy
-- **Display** (Teko 600, `clamp(3.5rem, 7.8vw, 7rem)`, line-height 0.88, letter-spacing -0.015em): Hero page titles. The only context where Teko appears at headline weight. Subpages can scale tighter: `clamp(3.5rem, 10vw, 9.5rem)` when the shell is narrower.
+- **Display** (Fraunces 600, `clamp(3.5rem, 7.8vw, 7rem)`, line-height 0.88, letter-spacing -0.015em): Hero page titles. Large numeric values, scores and stat totals use Teko 600 instead. Subpages can scale tighter: `clamp(3.5rem, 10vw, 9.5rem)` when the shell is narrower.
 - **Headline** (Fraunces 600, `clamp(1.5rem, 2.5vw, 2.1rem)`, line-height 1.12, letter-spacing 0.01em): Panel and section headings. Max-width 18ch to avoid over-long headings in wide columns.
 - **Title** (Fraunces 600, `clamp(1.45rem, 2.3vw, 2rem)`, line-height 1.28): Secondary section headings, editorial leads.
 - **Body** (Fraunces 400, 1rem / 1.0625rem for lead copy, line-height 1.68): All body copy. Max-width 54–65ch for readable paragraph measure.

@@ -445,6 +445,18 @@
     if (pathname === "/league-composition") {
       return "league-composition";
     }
+    if (pathname === "/home-court-advantage") {
+      return "home-court-advantage";
+    }
+    if (pathname === "/nwar") {
+      return "nwar";
+    }
+    if (pathname === "/changelog") {
+      return "changelog";
+    }
+    if (pathname === "/international/player") {
+      return "international-player-:id";
+    }
     if (pathname === "/ideas") {
       return "ideas";
     }

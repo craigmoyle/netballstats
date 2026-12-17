@@ -37,6 +37,7 @@ const {
   statPrefersLowerValue = () => false,
   setCheckedValues = () => {},
   syncResponsiveTable = () => {},
+  playerProfileUrl = (playerId) => `/player/${encodeURIComponent(playerId)}/`,
   updateSurfaceCitation = () => {}
 } = window.NetballStatsUI || {};
 const {
@@ -1077,7 +1078,7 @@ function createEntityHeaderContent(entity) {
 
   if (state.mode === "players") {
     const link = document.createElement("a");
-    link.href = `/player/${encodeURIComponent(entity.id)}/`;
+    link.href = playerProfileUrl(entity.id, "domestic");
     link.className = "table-link compare-table__entity-link";
     link.textContent = entity.name;
     wrapper.appendChild(link);

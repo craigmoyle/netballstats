@@ -250,42 +250,14 @@ extract_threshold <- function(text) {
 # Built once at load time: aliases sorted longest-first so the first pattern
 # match found is always the longest (most specific) alias — no need for a
 # best_length tracking loop on every call.
+if (!exists("STAT_ALIAS_DEFINITIONS", inherits = TRUE)) {
+  alias_candidates <- c(file.path("R", "stat_aliases.R"), file.path("..", "R", "stat_aliases.R"))
+  alias_path <- alias_candidates[file.exists(alias_candidates)][1]
+  if (!is.na(alias_path)) source(alias_path, local = TRUE)
+}
+
 .STAT_ALIAS_TABLE <- local({
-  stat_mappings <- list(
-    goals                = c("goals", "scored", "score", "scoring", "goal total", "goal totals"),
-    goalAttempts         = c("goal attempts", "attempts", "shot attempts", "shots"),
-    goalAssists          = c("assists", "assist", "goal assists", "goal assist", "ga"),
-    feeds                = c("feeds", "feed", "feeds into circle"),
-    gain                 = c("gains", "gain", "defensive gains"),
-    intercepts           = c("intercepts", "intercept", "interceptions", "interception", "int"),
-    netPoints            = c("net points", "netpoints"),
-    obstructionPenalties = c("obstructions", "obstruction penalties", "obstruction penalty"),
-    contactPenalties     = c("contacts", "contact penalties", "contact penalty"),
-    generalPlayTurnovers = c("general play turnovers", "general play turnover", "gpt"),
-    unforcedTurnovers    = c("unforced turnovers", "unforced turnover", "uto"),
-    pickups              = c("pickups", "pickup"),
-    centrePassReceives   = c("centre pass receives", "centre pass receive", "center pass receives"),
-    deflections          = c("deflections", "deflection"),
-    rebounds             = c("rebounds", "rebound"),
-    goal1                = c("1 point goals", "one point goals", "1 point goal", "one point goal"),
-    goal2                = c("2 point goals", "two point goals", "2 point goal", "two point goal"),
-    attempts1            = c("1 point goal attempts", "one point goal attempts"),
-    attempts2            = c("2 point goal attempts", "two point goal attempts"),
-    disposals            = c("disposals", "disposal"),
-    penalties            = c("penalties", "penalty", "pen"),
-    possessions          = c("possessions", "possession"),
-    points               = c("points", "pts"),
-    wins                 = c("wins", "win", "victories", "victory"),
-    losses               = c("losses", "loss", "defeats", "defeat"),
-    draws                = c("draws", "draw", "ties", "tie"),
-    pointsAgainst        = c(
-      "points against", "points conceded", "conceded", "concede", "points allowed"
-    ),
-    ladderPosition       = c(
-      "ladder position", "ladder", "finish", "finished", "finishing position",
-      "standing", "standings", "table position", "ladder finish"
-    )
-  )
+  stat_mappings <- lapply(STAT_ALIAS_DEFINITIONS, `[[`, "aliases")
   rows <- lapply(names(stat_mappings), function(stat_key) {
     aliases <- stat_mappings[[stat_key]]
     data.frame(

@@ -181,10 +181,11 @@ try {
         assert.ok(await summary.evaluate((el) => parseFloat(getComputedStyle(el).transitionDuration) <= 0.01), `${label} reduced motion`);
       } else {
         assert.equal(await pages.count(), 0, `${label} desktop unchanged`);
-        assert.ok(await page.locator('.page-nav__link[href="/round/"]').isVisible());
+        assert.ok(await page.locator(".page-nav__more > summary").isVisible());
         const tools = page.locator(".page-nav__more > summary");
         await focusRing(tools);
         await page.keyboard.press("Enter");
+        assert.ok(await page.locator('.page-nav__link[href="/round/"]').isVisible());
         await focusRing(page.locator('.page-nav__link[href="/scoreflow/"]'));
         await page.keyboard.press("Escape");
         assert.equal(await tools.evaluate((el) => document.activeElement === el), true);
@@ -232,11 +233,19 @@ try {
       assert.equal(await page.locator('.page-nav__link[href="/international/query/"]').getAttribute("aria-current"), "page");
       assert.equal(await page.locator('.page-nav__mode-link--active').innerText(), "International");
       assert.equal(await page.locator('.page-nav__mode-link').first().getAttribute("href"), "/query/");
+      await page.evaluate(() => localStorage.setItem("ns-site-mode", "international"));
+      await page.goto(`${origin}/ideas/`);
+      assert.equal(await page.evaluate(() => localStorage.getItem("ns-site-mode")), "international", `${label} ideas preserves stored mode`);
+      await page.goto(`${origin}/international/query/`);
       await page.goto(`${origin}/changelog/`);
       for (const [mode, prefix] of [["International", "/international"], ["Super Netball", ""], ["International", "/international"], ["Super Netball", ""]]) {
         await page.locator(".page-nav__mode-link").getByText(mode, { exact: true }).click();
         assert.equal(await page.locator(".page-nav__mode-link--active").innerText(), mode, `${label} changelog active mode`);
         assert.equal(await page.locator(".page-nav__mode-link--active").getAttribute("aria-current"), "true");
+        const activePages = page.locator(".page-nav__pages:visible");
+        if (await activePages.count() && !await activePages.evaluate((el) => el.open)) {
+          await activePages.locator(":scope > summary").click();
+        }
         for (const href of [`${prefix}/`, `${prefix}/players/`, `${prefix}/query/`, `${prefix}/compare/`, "/changelog/", "/ideas/"]) {
           assert.ok(await page.locator(`.page-nav__link[href="${href}"]:visible`).count(), `${label} changelog ${mode} ${href}`);
         }
@@ -249,6 +258,8 @@ try {
         assert.ok(await page.locator('.page-nav__link[href="/round/"]').isVisible());
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.waitForFunction(() => !document.querySelector('.page-nav__pages'));
+        const desktopTools = page.locator(".page-nav__more");
+        if (!await desktopTools.evaluate((el) => el.open)) await desktopTools.locator(":scope > summary").click();
         assert.ok(await page.locator('.page-nav__link[href="/round/"]').isVisible());
         await page.setViewportSize({ width, height: 900 });
         await page.locator(".page-nav__pages").waitFor({ state: "visible" });

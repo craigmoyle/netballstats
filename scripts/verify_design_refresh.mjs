@@ -42,7 +42,11 @@ for (const relativePath of pages) {
 
 for (const relativePath of domesticPages) {
   const html = readFileSync(path.join(repoRoot, relativePath), "utf8");
-  assert.match(html, /class="page-nav__more"/, `${relativePath} must retain the specialist research menu`);
+  const nav = html.match(/<nav class="page-nav"[\s\S]*?<\/nav>/)?.[0] || "";
+  const moreMenu = nav.match(/<details class="page-nav__more"[\s\S]*?<\/details>/)?.[0] || "";
+  assert.match(nav, /class="page-nav__more"/, `${relativePath} must retain the specialist research menu`);
+  assert.match(moreMenu, /href="\/round\/"/, `${relativePath} must group Round recap under More`);
+  assert.match(moreMenu, /href="\/round-preview\/"/, `${relativePath} must group Round preview under More`);
   assert.match(html, /2008 finals/, `${relativePath} must state domestic coverage`);
 }
 

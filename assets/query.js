@@ -89,18 +89,13 @@ const TABLE_SCHEMAS = {
 };
 
 const elements = {
-  apiBase: document.getElementById("api-base"),
   heroSeasonRange: document.getElementById("hero-season-range"),
   querySeasonSummary: document.getElementById("query-season-summary"),
   queryHeroAside: document.getElementById("query-hero-aside"),
   queryStatus: document.getElementById("query-status"),
   queryForm: document.getElementById("query-form"),
-  queryStepShape: document.getElementById("query-step-shape"),
-  queryStepCompose: document.getElementById("query-step-compose"),
-  queryStepRun: document.getElementById("query-step-run"),
   queryTemplateStrip: document.getElementById("query-template-strip"),
   querySupport: document.getElementById("query-support"),
-  queryRunwayHint: document.getElementById("query-runway-hint"),
   questionInput: document.getElementById("question-input"),
   questionHint: document.getElementById("query-hint"),
   questionCharacterCount: document.getElementById("question-character-count"),
@@ -256,10 +251,6 @@ let builderState = {
   availableTeams: []
 };
 
-if (elements.apiBase) {
-  elements.apiBase.textContent = API_BASE_URL;
-}
-
 function showErrorBanner(message) {
   if (!elements.errorBanner) return;
   elements.errorBanner.hidden = false;
@@ -413,80 +404,6 @@ function rephraseSuggestion(suggestion) {
   void runQuestion(suggestion, "suggestion");
 }
 
-function attemptComplexParse(question) {
-  if (!question || typeof question !== "string") {
-    return null;
-  }
-
-  const trimmed = question.trim().toLowerCase();
-  const confidence = { score: 0 };
-
-  let intentType = null;
-  let subjects = [];
-  let stat = null;
-  let filters = [];
-  let seasons = null;
-  let operator = "AND";
-
-  const comparisonMarkers = /\bvs\b|\bversus\b|\bcompared to\b|\bvs\./i;
-  const trendMarkers = /\bacross\b|\btrend\b/i;
-  const recordMarkers = /\ball[- ]?time\b|\bever\b|\branking\b|\brecord\b/i;
-  const seasonPattern = /\b(20\d{2})\b/g;
-  const seasonRangePattern = /\b(20\d{2})\s*[-–]\s*(20\d{2})\b/;
-  const logicalOpPattern = /\b(and|or)\b/i;
-
-  if (comparisonMarkers.test(trimmed)) {
-    intentType = "comparison";
-    confidence.score += 0.25;
-  } else if (recordMarkers.test(trimmed)) {
-    intentType = "record";
-    confidence.score += 0.25;
-  } else if (trendMarkers.test(trimmed) || /\bacross\s+(20\d{2})/.test(trimmed)) {
-    intentType = "trend";
-    confidence.score += 0.25;
-  } else if (logicalOpPattern.test(trimmed) && (trimmed.includes("and ") || trimmed.includes("or "))) {
-    intentType = "combination";
-    confidence.score += 0.25;
-  }
-
-  if (intentType && /\b\d+\+/.test(trimmed)) {
-    confidence.score += 0.1;
-  }
-
-  const seasonMatches = trimmed.match(seasonPattern);
-  if (seasonMatches && seasonMatches.length > 0) {
-    seasons = [...new Set(seasonMatches.map(Number))].sort();
-    confidence.score += 0.15;
-  }
-
-  const seasonRangeMatch = trimmed.match(seasonRangePattern);
-  if (seasonRangeMatch) {
-    const startYear = parseInt(seasonRangeMatch[1], 10);
-    const endYear = parseInt(seasonRangeMatch[2], 10);
-    seasons = [];
-    for (let year = startYear; year <= endYear; year++) {
-      seasons.push(year);
-    }
-    confidence.score += 0.15;
-  }
-
-  if (intentType === "record" || !intentType) {
-    return null;
-  }
-
-  confidence.score = Math.min(confidence.score, 1.0);
-
-  return {
-    intentType,
-    subjects,
-    stat,
-    filters,
-    seasons,
-    operator,
-    confidence: confidence.score
-  };
-}
-
 function showStatus(message, tone = "neutral", options = {}) {
   showElementStatus(elements.queryStatus, message, tone, options);
 }
@@ -603,40 +520,8 @@ function renderDefaultQueryState() {
   }
 }
 
-function setStepState(element, stepState) {
-  if (element) {
-    element.setAttribute("data-step-state", stepState);
-  }
-}
-
 function containsTemplatePlaceholders(value = "") {
   return /\[[^\]]+\]/.test(value);
-}
-
-function updateQuestionWorkflowState(value = "") {
-  const trimmed = value.trim();
-  const hasText = Boolean(trimmed);
-  const hasPlaceholders = containsTemplatePlaceholders(value);
-
-  setStepState(elements.queryStepCompose, hasText ? "ready" : "active");
-  setStepState(elements.queryStepShape, hasPlaceholders ? "ready" : "active");
-  setStepState(elements.queryStepRun, hasText && !hasPlaceholders ? "active" : "pending");
-
-  if (!elements.queryRunwayHint) {
-    return;
-  }
-
-  if (!hasText) {
-    elements.queryRunwayHint.textContent = "Write a question or start from a prompt.";
-    return;
-  }
-
-  if (hasPlaceholders) {
-    elements.queryRunwayHint.textContent = "Replace the bracketed placeholders before you run it.";
-    return;
-  }
-
-  elements.queryRunwayHint.textContent = "Ready to run. The answer and rows will update together.";
 }
 
 function updateQuestionComposerState(value = "") {
@@ -644,7 +529,8 @@ function updateQuestionComposerState(value = "") {
   const hasPlaceholders = containsTemplatePlaceholders(value);
 
   if (elements.questionCharacterCount) {
-    elements.questionCharacterCount.textContent = `${value.length} / 220 characters`;
+    const maxLength = elements.questionInput?.maxLength || 500;
+    elements.questionCharacterCount.textContent = `${value.length} / ${maxLength} characters`;
   }
 
   elements.clearQuestion.disabled = trimmed.length === 0 && !pendingClarification;
@@ -660,7 +546,6 @@ function updateQuestionComposerState(value = "") {
     elements.submitButton.disabled = trimmed.length === 0 || hasPlaceholders;
   }
 
-  updateQuestionWorkflowState(value);
 }
 
 function applyQuestionText(question, { focus = true } = {}) {

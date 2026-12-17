@@ -6,7 +6,7 @@
   }
 
   async function submitFeedback(form, statusElement, submitButton) {
-    const { buildUrl, showStatusBanner } = getUi();
+    const { postJson, showStatusBanner } = getUi();
     const category = form.category.value;
     const message = form.message.value.trim();
     const websiteUrl = form.website_url.value;
@@ -20,40 +20,13 @@
     showStatusBanner(statusElement, "Sending your note…", "loading", { kicker: "Feedback desk" });
 
     try {
-      const response = await fetch(buildUrl("/feedback"), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json"
-        },
-        body: JSON.stringify({
-          category,
-          message,
-          website_url: websiteUrl,
-          // Soft bot signal only — server may soft-reject if submitted too quickly.
-          rendered_at: renderedAt
-        })
+      await postJson("/feedback", {
+        category,
+        message,
+        website_url: websiteUrl,
+        // Soft bot signal only — server may soft-reject if submitted too quickly.
+        rendered_at: renderedAt
       });
-
-      const payload = await response.json().catch(() => ({}));
-
-      if (response.status === 429) {
-        showStatusBanner(
-          statusElement,
-          payload.error || "Too many notes sent recently. Try again in an hour.",
-          "error"
-        );
-        return;
-      }
-
-      if (!response.ok) {
-        showStatusBanner(
-          statusElement,
-          payload.error || "Could not send that note. Check the fields and try again.",
-          "error"
-        );
-        return;
-      }
 
       form.reset();
       form.category.value = "idea";
@@ -75,11 +48,14 @@
         });
       }
     } catch (error) {
-      showStatusBanner(
-        statusElement,
-        "Could not reach the feedback desk. Check your connection and try again.",
-        "error"
-      );
+      const statusMessage = error?.status === 429
+        ? (error.message || "Too many notes sent recently. Try again in an hour.")
+        : error?.status
+          ? (error.message || "Could not send that note. Check the fields and try again.")
+          : error?.message === "The request timed out."
+            ? "The feedback desk took too long to respond. Try again."
+            : "Could not reach the feedback desk. Check your connection and try again.";
+      showStatusBanner(statusElement, statusMessage, "error");
     } finally {
       submitButton.disabled = false;
     }

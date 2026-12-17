@@ -22,6 +22,7 @@ const {
   showStatusBanner = () => {},
   cycleStatusBanner = () => {},
   updateSurfaceCitation = () => {},
+  playerProfileUrl = (playerId) => `/international/player/?player_id=${encodeURIComponent(playerId)}`,
 } = window.NetballStatsUI || {};
 
 const CHART_RANK_LIMIT = 10;
@@ -972,7 +973,7 @@ async function loadPlayerLeaders(seq) {
 
       const playerTd = document.createElement("td");
       const link = document.createElement("a");
-      link.href = `/international/player/?player_id=${encodeURIComponent(row.player_id)}`;
+      link.href = playerProfileUrl(row.player_id, "international");
       link.className = "table-link table-link--dossier";
       const label = document.createElement("span");
       label.textContent = row.player_name || "–";

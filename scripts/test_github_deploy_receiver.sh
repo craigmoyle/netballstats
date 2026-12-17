@@ -350,6 +350,8 @@ grep -q 'international scope preflight failed' "$TMP/output"
 printf '%s\n' "$COMMIT" > "$TMP/bundle/commit"
 
 # Successful deployment archives the previous source and installs a private env file.
+printf 'PASSWORD=old-secret\n' > "$TMP/opt/netball/stats.env"
+chmod 600 "$TMP/opt/netball/stats.env"
 printf 'deploy\n' > "$TMP/bundle/deploy-mode"
 make_bundle
 : > "$LOG"
@@ -358,6 +360,8 @@ grep -Fxq "trusted deploy $COMMIT" "$LOG"
 [[ -f $TMP/opt/netball/netballstats-pre-${COMMIT:0:7}/previous ]]
 [[ $(<"$TMP/opt/netball/netballstats/marker") == trusted ]]
 [[ $(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$TMP/opt/netball/stats.env") == 0o600 ]]
+[[ $(<"$TMP/opt/netball/netballstats-pre-${COMMIT:0:7}/stats.env.previous") == 'PASSWORD=old-secret' ]]
+[[ $(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$TMP/opt/netball/netballstats-pre-${COMMIT:0:7}/stats.env.previous") == 0o600 ]]
 ! grep -Fq "$SECRET" "$TMP/output" "$LOG"
 
 # Repeat with real deploy-mode scripts: hold one build while the other receiver

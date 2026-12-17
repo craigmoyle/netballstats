@@ -157,8 +157,8 @@ if (requireNamespace("jsonlite", quietly = TRUE)) {
               "Combination SQL should apply the first threshold to its aggregate.")
   assert_true(grepl("filter_2 >= ?threshold_2", captured_combination_query$query, fixed = TRUE),
               "Combination SQL should apply the second threshold independently.")
-  assert_true(identical(captured_combination_query$params$stat_1, "points"),
-              "Goals combination filters should use authoritative materialized points.")
+  assert_true(identical(captured_combination_query$params$stat_1, "goals"),
+              "Goals combination filters should query goals rather than synthetic points.")
   assert_true(identical(captured_combination_query$params$season, 2024L),
               "Combination season should use the per-match season filter.")
 }
