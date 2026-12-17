@@ -213,7 +213,7 @@
         : "Season totals for key stats.";
 
       elements.seasonStatsHead.replaceChildren();
-      for (const label of ["Season", config.groupLabel]) {
+      for (const label of ["Season", config.groupLabel || "Clubs"]) {
         const cell = document.createElement("th");
         cell.scope = "col";
         cell.textContent = label;
@@ -246,7 +246,7 @@
         row.className = "season-table__row";
         row.append(
           createCell(`${season.season}`, "Season"),
-          createCell((season.squadNames || []).join(" / ") || "-", config.groupLabel),
+          createCell((season.squadNames || []).join(" / ") || "-", config.groupLabel || "Clubs"),
           createCell(formatNumber(season.games), "Games")
         );
         for (const stat of stats) {
@@ -285,7 +285,7 @@
           value: seasonSpan(overview),
           note: countLabel(overview.seasons, "season")
         },
-        { label: "Games", value: formatNumber(overview.games), note: countLabel(overview.teams, config.groupNoun) },
+        { label: "Games", value: formatNumber(overview.games), note: countLabel(overview.teams, config.groupNoun || "club") },
         {
           label: "Primary record",
           value: topCareerStat ? formatNumber(topCareerStat.total) : "Unavailable",
@@ -338,8 +338,8 @@
         scope: config.scope,
         segments: [
           `Player dossier: ${profile.name}`,
-          `${seasonSpan(overview)} · ${countLabel(overview.games, "game")} · ${countLabel(overview.teams, config.groupNoun)}`,
-          overview.squadNames.length ? `${config.groupLabel}: ${overview.squadNames.join(", ")}` : "",
+          `${seasonSpan(overview)} · ${countLabel(overview.games, "game")} · ${countLabel(overview.teams, config.groupNoun || "club")}`,
+          overview.squadNames.length ? `${config.groupLabel || "Clubs"}: ${overview.squadNames.join(", ")}` : "",
           metricLabel()
         ]
       });
@@ -357,7 +357,7 @@
     function updateLedgerNotes() {
       elements.seasonLedgerNotes.textContent = state.metric === "average"
         ? "Per-game view keeps season shifts readable while the ledger preserves the full table."
-        : `Use the ledger to scan peaks, ${config.groupNoun} changes, and long-run consistency.`;
+        : `Use the ledger to scan peaks, ${config.groupNoun || "club"} changes, and long-run consistency.`;
     }
 
     function setMetric(nextMetric) {
@@ -384,7 +384,7 @@
       elements.playerSubtitle.textContent = `${config.recordLabel} ${profile.playerId ?? ""}`.trim();
       const { overview } = profile;
       const span = seasonSpan(overview);
-      const counts = [countLabel(overview.games, "game"), countLabel(overview.seasons, "season"), countLabel(overview.teams, config.groupNoun)];
+      const counts = [countLabel(overview.games, "game"), countLabel(overview.seasons, "season"), countLabel(overview.teams, config.groupNoun || "club")];
       elements.playerIntro.textContent = overview.games == null || overview.seasons == null || overview.teams == null
         ? `${span} · ${counts.join(" · ")}.`
         : `${span === "Season span unavailable" ? span : `${span} dossier`} · ${counts[0]} across ${counts[1]} and ${counts[2]}.`;

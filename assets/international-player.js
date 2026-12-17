@@ -18,7 +18,9 @@ function normaliseInternationalProfile(profile, helpers) {
       return {
         season,
         squadNames: [...new Set([...teams, ...rows].map((entry) => entry.squad_name).filter(Boolean))],
-        games: teams.length ? teams.reduce((sum, entry) => sum + Number(entry.games || 0), 0) :
+        games: teams.length ? (teams[0].season_games == null
+          ? teams.reduce((sum, entry) => sum + Number(entry.games || 0), 0)
+          : Number(teams[0].season_games)) :
           rows.length ? Math.max(...rows.map((entry) => Number(entry.games || 0))) : 0,
         stats
       };

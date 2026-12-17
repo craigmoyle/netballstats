@@ -147,10 +147,13 @@ ask_stats_rankings_response <- function(conn, domain, plan, catalog, context = N
   stats <- vapply(conditions, `[[`, character(1), "measure")
   table <- if (international) "international_player_match_stats" else if (team) "team_match_stats" else "player_match_stats"
   matches <- if (international) "international_matches" else "matches"
+  match_relation <- if (international) international_public_matches_sql("m") else "matches m"
   participation <- if (international) "international_player_match_participation" else "player_match_participation"
-  entities <- if (international) "international_players" else "players"
+  entities <- if (international) international_public_players_sql("ip") else "players"
   id <- if (team) "s.squad_id" else "s.player_id"
-  name <- if (team) "MAX(s.squad_name)" else "MAX(p.entity_name)"
+  team_name <- if (international) paste0("MAX(", ask_stats_nation_label("CASE WHEN m.home_squad_id = s.squad_id THEN m.scope_home_id ELSE m.scope_away_id END"), ")") else "MAX(s.squad_name)"
+  opponent_name <- if (international) paste0("MAX(", ask_stats_nation_label("CASE WHEN m.home_squad_id = s.squad_id THEN m.scope_away_id ELSE m.scope_home_id END"), ")") else "MAX(CASE WHEN m.home_squad_id=s.squad_id THEN m.away_squad_name ELSE m.home_squad_name END)"
+  name <- if (team) team_name else "MAX(p.entity_name)"
   join <- if (team) "" else paste("JOIN (SELECT player_id, MIN(canonical_name) AS entity_name FROM", entities, "GROUP BY player_id) p ON p.player_id = s.player_id")
   params <- list()
   stat_params <- character(length(stats)); values <- character(length(stats))
@@ -161,19 +164,22 @@ ask_stats_rankings_response <- function(conn, domain, plan, catalog, context = N
     values[[i]] <- paste0("MAX(s.match_value) FILTER (WHERE s.stat = ?stat", i, ") AS value", i)
     if (!leaderboard) params[[paste0("threshold", i)]] <- if (typed) format(conditions[[i]]$threshold, digits = 22, scientific = FALSE, trim = TRUE) else as.numeric(conditions[[i]]$threshold)
   }
-  query <- paste("WITH per_match AS (SELECT", id, "AS entity_id,", name, "AS entity_name, MAX(s.squad_name) AS team_name,",
-    "MAX(CASE WHEN m.home_squad_id=s.squad_id THEN m.away_squad_name ELSE m.home_squad_name END) AS opponent_name,",
+  query <- paste("WITH per_match AS (SELECT", id, "AS entity_id,", name, "AS entity_name,", team_name, "AS team_name,",
+    opponent_name, "AS opponent_name,",
     "s.season, s.match_id, MAX(m.round_number) AS round_number, MAX(m.local_start_time) AS local_start_time,",
     if (international) "MAX(m.utc_start_time) AS utc_start_time, MAX(m.competition_name) AS competition_name," else "",
     paste(values, collapse = ", "), "FROM", table, "s", join,
-    "JOIN", matches, "m ON m.match_id=s.match_id AND m.season=s.season",
+    "JOIN", match_relation, "ON m.match_id=s.match_id AND m.season=s.season",
     "WHERE to_jsonb(m)->>'match_status'='complete' AND m.home_score IS NOT NULL AND m.away_score IS NOT NULL",
     if (international) "AND to_jsonb(m)->>'player_stats_source' = 'playerStats'" else "",
     "AND (s.squad_id=m.home_squad_id OR s.squad_id=m.away_squad_id)",
     "AND s.match_value IS NOT NULL AND s.stat IN (", paste(stat_params, collapse = ","), ")",
     if (!team) paste("AND EXISTS (SELECT 1 FROM", participation, "part WHERE part.player_id=s.player_id AND part.match_id=s.match_id AND part.season=s.season AND part.squad_id=s.squad_id", if (international) "AND (part.minutes_played > 0 OR part.quarters_played > 0)" else "", ")") else "")
   if (plan$entity$type == "player") { query <- paste(query, "AND s.player_id = ?player_id"); params$player_id <- as.integer(plan$entity$id) }
-  if (!is.null(plan$team_filter)) { query <- paste(query, "AND s.squad_id = ?team_id"); params$team_id <- as.integer(plan$team_filter$id) }
+  if (!is.null(plan$team_filter)) {
+    query <- paste(query, if (international) "AND ((s.squad_id = m.home_squad_id AND m.scope_home_id = ?team_id) OR (s.squad_id = m.away_squad_id AND m.scope_away_id = ?team_id))" else "AND s.squad_id = ?team_id")
+    params$team_id <- as.integer(plan$team_filter$id)
+  }
   filtered <- ask_stats_add_season_filter(query, params, plan$seasons, "s.season")
   query <- paste(filtered$query, "GROUP BY", id, ", s.season, s.match_id)")
   predicate <- if (leaderboard) "value1 IS NOT NULL" else paste(vapply(seq_along(stats), function(i) paste0("value", i, " ", conditions[[i]]$comparator,
@@ -250,6 +256,6 @@ ask_stats_rankings_response <- function(conn, domain, plan, catalog, context = N
       evidence_count = jsonlite::unbox(nrow(rows)), evidence_truncated = jsonlite::unbox(performances > nrow(rows)), stat_label = jsonlite::unbox(label)),
     scope = list(domain = jsonlite::unbox(domain), seasons = as.list(seasons), season_range = jsonlite::unbox(paste(range(seasons), collapse = "–")),
       team = if (!is.null(plan$team_filter)) jsonlite::unbox(plan$team_filter$name) else NULL,
-      competition = NULL, opponent = NULL, coverage = jsonlite::unbox(if (international) "Available international catalogues only; not every international fixture is covered. Only matches marked playerStats are included; legacy and other unverified player stats are excluded. Participation metadata may be incomplete; only positive recorded minutes or quarters are included." else "Available domestic archive records; only confirmed complete matches are included.")),
+      competition = NULL, opponent = NULL, coverage = jsonlite::unbox(if (international) "Available senior women's national team catalogues only; not every international fixture is covered. Only matches marked playerStats are included; legacy and other unverified player stats are excluded. Participation metadata may be incomplete; only positive recorded minutes or quarters are included." else "Available domestic archive records; only confirmed complete matches are included.")),
     query_budget = list(used = jsonlite::unbox(2L), maximum = jsonlite::unbox(3L)), results = if (leaderboard) rows_to_records(leaders) else NULL, rows = rows_to_records(rows))
 }

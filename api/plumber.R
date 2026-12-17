@@ -41,6 +41,7 @@ source(file.path(repo_root_path, "R", "database.R"), local = TRUE)
 source(file.path(repo_root_path, "R", "player_reference.R"), local = TRUE)
 source(file.path(repo_root_path, "api", "R", "helpers.R"), local = TRUE)
 source(file.path(repo_root_path, "api", "R", "telemetry_sink.R"), local = TRUE)
+source(file.path(repo_root_path, "R", "international_scope.R"), local = TRUE)
 source(file.path(repo_root_path, "api", "R", "international_helpers.R"), local = TRUE)
 source(file.path(repo_root_path, "api", "R", "parse_question.R"), local = TRUE)
 source(file.path(repo_root_path, "R", "query_contract.R"), local = TRUE)
@@ -556,6 +557,19 @@ function(req, res) {
   request_limiter(req, res)
 }
 
+#* @filter international_scope
+function(req, res) {
+  path <- request_path_for_logs(req)
+  if (!grepl("^(/api)?/international/", path)) return(plumber::forward())
+  conn <- tryCatch(get_db_conn(), error = function(error) error)
+  if (inherits(conn, "error")) return(database_unavailable(res, conn))
+  if (!international_scope_ready(conn)) {
+    api_log("WARN", "db_international_scope_unavailable")
+    return(json_error(res, 503, "The international archive scope is unavailable."))
+  }
+  plumber::forward()
+}
+
 database_health_check <- function(include_metadata = FALSE) {
   conn <- tryCatch(get_db_conn(), error = function(error) error)
   if (inherits(conn, "error")) {
@@ -593,6 +607,17 @@ database_health_check <- function(include_metadata = FALSE) {
   if (length(missing_tables)) {
     api_log("WARN", "db_schema_incomplete", error_message = paste(missing_tables, collapse = ","))
     return(list(ok = FALSE, error = "The statistics database schema is incomplete. Rebuild the archive first."))
+  }
+  if (DBI::dbExistsTable(conn, "international_matches")) {
+    required_international_fields <- c("application_source", "home_squad_id", "home_squad_name", "away_squad_id", "away_squad_name", "player_stats_source", "stats_source")
+    required_participation_fields <- c("player_id", "match_id", "squad_id", "season", "minutes_played", "quarters_played")
+    if (!all(required_international_fields %in% DBI::dbListFields(conn, "international_matches")) ||
+        !DBI::dbExistsTable(conn, "international_player_match_participation") ||
+        !all(required_participation_fields %in% DBI::dbListFields(conn, "international_player_match_participation")) ||
+        !international_scope_ready(conn)) {
+      api_log("WARN", "db_international_scope_unavailable")
+      return(list(ok = FALSE, error = "The international archive scope is unavailable."))
+    }
   }
   versions <- tryCatch(query_rows(conn, "SELECT domain, token FROM ask_stats_versions"), error = function(error) error)
   if (inherits(versions, "error") || nrow(versions) != 2L ||
@@ -781,6 +806,7 @@ serializer_unboxed_json_null_na <- function(...) {
 }
 
 plumber::register_serializer("unboxedJSONNullNA", serializer_unboxed_json_null_na)
+plumber::register_serializer("boxedJSONNullNA", function(...) plumber::serializer_json(na = "null", null = "null", ...))
 
 record_to_scalars <- function(values) {
   lapply(values, json_scalar)
@@ -2763,26 +2789,42 @@ function(question = "", res) {
 #* @get /international/meta
 #* @get /api/international/meta
 function(res) {
+  # Classification can change independently of the archive refresh.
+  res$setHeader("Cache-Control", "no-store")
   conn <- tryCatch(get_db_conn(), error = function(error) error)
   if (inherits(conn, "error")) {
     return(database_unavailable(res, conn))
-  }
-
-  set_public_cache_headers(res, 1800L)
-
-  cached <- .international_meta_cache[["meta"]]
-  if (!is.null(cached) &&
-      as.numeric(difftime(Sys.time(), cached$ts, units = "secs")) < 1800L) {
-    return(json_success(res, cached$payload))
   }
 
   tryCatch({
     if (!has_international_matches(conn)) {
       return(json_error(res, 503, "International data not available."))
     }
+    if (!international_scope_ready(conn)) {
+      api_log("WARN", "db_international_scope_unavailable")
+      return(json_error(res, 503, "The international archive scope is unavailable."))
+    }
 
+    read_version <- function() {
+      rows <- tryCatch(query_rows(conn, "SELECT token FROM ask_stats_versions WHERE domain = 'international'", list()), error = function(error) error)
+      if (inherits(rows, "error") || nrow(rows) != 1L || !ask_stats_valid_version(rows$token[[1L]])) return(NULL)
+      rows$token[[1L]]
+    }
+    version <- read_version()
+    if (is.null(version)) {
+      api_log("WARN", "db_international_version_unavailable")
+      return(json_error(res, 503, "The international archive generation is unavailable."))
+    }
+    cached <- .international_meta_cache[["meta"]]
+    if (!is.null(cached) && identical(cached$conn, conn) && identical(cached$version, version) &&
+        as.numeric(difftime(Sys.time(), cached$ts, units = "secs")) < 1800) {
+      return(json_success(res, cached$payload))
+    }
     payload <- with_statement_timeout(conn, meta_statement_timeout_ms(), fetch_international_meta(conn))
-    .international_meta_cache[["meta"]] <- list(payload = payload, ts = Sys.time())
+    if (!identical(version, read_version())) {
+      return(json_error(res, 503, "The international archive changed. Please try again."))
+    }
+    .international_meta_cache[["meta"]] <- list(conn = conn, version = version, payload = payload, ts = Sys.time())
     json_success(res, payload)
   }, error = function(error) {
     handle_request_error(error, res)
@@ -2791,32 +2833,30 @@ function(res) {
 
 #* Answer supported questions from the international archive.
 #* Returns unsupported instead of guessing when the question shape is not implemented.
-#* @get /international/query
-#* @get /api/international/query
 #* @post /international/query
 #* @post /api/international/query
-function(req, res, question = "") {
+#* @serializer boxedJSONNullNA
+function(req, res) {
+  if (!identical(tolower(req$REQUEST_METHOD %||% "POST"), "post")) {
+    return(json_error(res, 405L, "Use POST with a JSON body."))
+  }
+  raw_body <- req$postBody %||% ""
+  if (!nzchar(raw_body)) return(json_error(res, 400L, "Request body is required."))
+  if (nchar(raw_body, type = "bytes") > 4096L) return(json_error(res, 413L, "Request body must be 4 KB or smaller."))
+  body <- tryCatch(jsonlite::fromJSON(raw_body, simplifyVector = FALSE), error = function(error) NULL)
+  if (!is.list(body) || is.null(names(body)) || anyDuplicated(names(body))) {
+    return(json_error(res, 400L, "Request body must be a JSON object."))
+  }
+  question <- body$question %||% ""
+  if (!is.character(question) || length(question) != 1L || is.na(question) || !nzchar(trimws(question))) {
+    return(json_error(res, 400L, "question must be a non-empty string."))
+  }
   conn <- tryCatch(get_db_conn(), error = function(error) error)
   if (inherits(conn, "error")) {
     return(database_unavailable(res, conn))
   }
 
   tryCatch({
-    raw_body <- req$postBody %||% ""
-    if (identical(tolower(req$REQUEST_METHOD %||% "GET"), "post")) {
-      if (!nzchar(raw_body)) {
-        stop("Request body is required.", call. = FALSE)
-      }
-      if (nchar(raw_body, type = "bytes") > 4096L) {
-        stop("Request body must be 4 KB or smaller.", call. = FALSE)
-      }
-      body <- jsonlite::fromJSON(raw_body, simplifyVector = FALSE)
-      if (!is.list(body)) {
-        stop("Request body must be a JSON object.", call. = FALSE)
-      }
-      question <- body$question %||% ""
-    }
-
     json_success(res, answer_international_query(conn, question))
   }, error = function(error) {
     handle_request_error(error, res)
@@ -2842,17 +2882,15 @@ function(search = "", limit = "2000", res) {
     has_participation <- has_international_player_match_participation(conn) && has_international_matches(conn)
 
     if (has_participation) {
-      squad_name <- "CASE WHEN s2.squad_id = named_match.home_squad_id THEN named_match.home_squad_name ELSE named_match.away_squad_name END"
       query <- paste(
         "SELECT p.player_id, p.player_name,",
-        "  (SELECT", squad_name, "FROM", international_participation_source(conn, "s2"),
-        "   JOIN international_matches named_match ON named_match.match_id = s2.match_id",
-        "   WHERE s2.player_id = p.player_id",
-        "   GROUP BY", squad_name,
-        "   ORDER BY COUNT(DISTINCT s2.match_id) DESC,", squad_name,
-        "   LIMIT 1) AS squad_name,",
+        "  (SELECT CASE WHEN COUNT(DISTINCT s2.canonical_id) > 1 THEN 'Multiple nations'",
+        "               ELSE COALESCE(MAX(t.squad_name), MIN(s2.nation)) END",
+        "   FROM", international_participation_source(conn, "s2"),
+        "   LEFT JOIN", international_public_teams_sql(), "ON t.squad_id = s2.canonical_id",
+        "   WHERE s2.player_id = p.player_id) AS squad_name,",
         "  COUNT(DISTINCT s.match_id) AS matches_played",
-        "FROM international_players p",
+        "FROM", international_public_players_sql("p"),
         "LEFT JOIN", international_participation_source(conn, "s"), "ON s.player_id = p.player_id",
         "WHERE 1 = 1"
       )
@@ -2861,7 +2899,7 @@ function(search = "", limit = "2000", res) {
         "SELECT player_id, player_name,",
         "  NULL AS squad_name,",
         "  0 AS matches_played",
-        "FROM international_players",
+        "FROM", international_public_players_sql("p"),
         "WHERE 1 = 1"
       )
     }
@@ -2925,6 +2963,7 @@ function(player_id = "", res) {
 
 #* @get /international/leaders
 #* @get /api/international/leaders
+#* @serializer boxedJSONNullNA
 function(type = "player", stat = "points", seasons = "", competitions = "", stat_mode = "total", ranking = "highest", limit = "12", res) {
   conn <- tryCatch(get_db_conn(), error = function(error) error)
   if (inherits(conn, "error")) {
@@ -3019,6 +3058,7 @@ function(seasons = "", stat = "points", stat_mode = "total", competitions = "", 
 
 #* @get /international/player-season-series
 #* @get /api/international/player-season-series
+#* @serializer boxedJSONNullNA
 function(seasons = "", stat = "points", stat_mode = "total", ranking = "highest", limit = "10", competitions = "", res) {
   conn <- tryCatch(get_db_conn(), error = function(error) error)
   if (inherits(conn, "error")) {

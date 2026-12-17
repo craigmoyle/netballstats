@@ -1,6 +1,7 @@
 #!/usr/bin/env Rscript
 
 source("api/R/helpers.R")
+source("R/international_scope.R")
 source("api/R/international_helpers.R")
 source("api/R/parse_question.R")
 source("R/query_contract.R")

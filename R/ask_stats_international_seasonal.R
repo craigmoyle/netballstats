@@ -140,21 +140,21 @@ ask_stats_international_seasonal_response <- function(conn, plan, catalog, conte
   seasons <- as.integer(plan$seasons)
   if (score) {
     query <- paste("WITH source_rows AS (",
-      "SELECT home_squad_id AS entity_id, home_squad_name AS entity_name, away_squad_id AS opponent_id, away_squad_name AS opponent_name, season, round_number, match_id, local_start_time, utc_start_time, competition_name, home_score AS total_value FROM international_matches WHERE match_status = 'complete' AND home_score IS NOT NULL AND away_score IS NOT NULL",
-      "UNION ALL SELECT away_squad_id, away_squad_name, home_squad_id, home_squad_name, season, round_number, match_id, local_start_time, utc_start_time, competition_name, away_score FROM international_matches WHERE match_status = 'complete' AND home_score IS NOT NULL AND away_score IS NOT NULL",
+      "SELECT scope_home_id AS entity_id,", ask_stats_nation_label("m.scope_home_id"), "AS entity_name, scope_away_id AS opponent_id,", ask_stats_nation_label("m.scope_away_id"), "AS opponent_name, season, round_number, match_id, local_start_time, utc_start_time, competition_name, home_score AS total_value FROM", international_public_matches_sql("m"), "WHERE match_status = 'complete' AND home_score IS NOT NULL AND away_score IS NOT NULL",
+      "UNION ALL SELECT scope_away_id,", ask_stats_nation_label("m.scope_away_id"), ", scope_home_id,", ask_stats_nation_label("m.scope_home_id"), ", season, round_number, match_id, local_start_time, utc_start_time, competition_name, away_score FROM", international_public_matches_sql("m"), "WHERE match_status = 'complete' AND home_score IS NOT NULL AND away_score IS NOT NULL",
       ") SELECT * FROM source_rows WHERE competition_name = ?competition")
     params <- list(competition = plan$competition)
     id_column <- "entity_id"; season_column <- "season"
   } else {
-    query <- paste("SELECT subject.entity_id, CASE WHEN subject.entity_id = m.home_squad_id THEN m.home_squad_name ELSE m.away_squad_name END AS entity_name,",
-      "CASE WHEN subject.entity_id = m.home_squad_id THEN m.away_squad_id ELSE m.home_squad_id END AS opponent_id,",
-      "CASE WHEN subject.entity_id = m.home_squad_id THEN m.away_squad_name ELSE m.home_squad_name END AS opponent_name,",
+    query <- paste("SELECT subject.entity_id,", ask_stats_nation_label("subject.entity_id"), "AS entity_name,",
+      "CASE WHEN subject.entity_id = m.scope_home_id THEN m.scope_away_id ELSE m.scope_home_id END AS opponent_id,",
+      ask_stats_nation_label("CASE WHEN subject.entity_id = m.scope_home_id THEN m.scope_away_id ELSE m.scope_home_id END"), "AS opponent_name,",
       "m.season, m.round_number, m.match_id, m.local_start_time, m.utc_start_time, m.competition_name, s.match_value AS total_value,",
       "COALESCE(to_jsonb(m)->>'stats_source' = 'teamStats', FALSE) AS trusted",
-      "FROM international_matches m CROSS JOIN (SELECT ?subject AS entity_id) subject",
+      "FROM", international_public_matches_sql("m"), "CROSS JOIN (SELECT ?subject AS entity_id) subject",
       "LEFT JOIN international_team_match_stats s ON s.match_id = m.match_id AND s.season = m.season",
-      "AND s.squad_id = subject.entity_id AND s.stat = ?stat AND to_jsonb(m)->>'stats_source' = 'teamStats'",
-      "WHERE m.match_status = 'complete' AND subject.entity_id IN (m.home_squad_id, m.away_squad_id)")
+      "AND s.squad_id = CASE WHEN subject.entity_id = m.scope_home_id THEN m.home_squad_id ELSE m.away_squad_id END AND s.stat = ?stat AND to_jsonb(m)->>'stats_source' = 'teamStats'",
+      "WHERE m.match_status = 'complete' AND subject.entity_id IN (m.scope_home_id, m.scope_away_id)")
     params <- list(subject = ids[[1]], stat = plan$measure)
     id_column <- "subject.entity_id"; season_column <- "m.season"
   }
@@ -202,7 +202,7 @@ ask_stats_international_seasonal_response <- function(conn, plan, catalog, conte
     ". Missing data is not zero; averages cover recorded matches only and are rounded to two decimal places.",
     if (length(entities) > 1L) " Match counts are per subject, so shared fixtures can appear twice." else "",
     if (count > nrow(rows)) sprintf(" Showing %d of %d matching subject-match records.", nrow(rows), count) else "",
-    " The international archive covers selected catalogues, not every fixture.")
+    " The senior women's national team archive covers selected catalogues, not every international fixture.")
   names(rows)[names(rows) == "entity_id"] <- "squad_id"
   names(rows)[names(rows) == "entity_name"] <- "squad_name"
   names(rows)[names(rows) == "opponent_name"] <- "opponent"
@@ -219,7 +219,7 @@ ask_stats_international_seasonal_response <- function(conn, plan, catalog, conte
     scope = list(domain = jsonlite::unbox("international"), seasons = as.list(seasons),
       season_range = jsonlite::unbox(paste(range(seasons), collapse = "–")),
       competition = if (is.null(plan$competition) || !score) NULL else jsonlite::unbox(plan$competition),
-      coverage = jsonlite::unbox(paste0("Available international catalogues only; not every international fixture is covered. Only matches marked complete are included; ",
+      coverage = jsonlite::unbox(paste0("Available senior women's national team catalogues only; not every international fixture is covered. Only matches marked complete are included; ",
         if (score) "both final scores must be recorded." else "only recorded teamStats match totals with trusted provenance are included; coverage counts include all completed subject matches."))),
     query_budget = list(used = jsonlite::unbox(2L), maximum = jsonlite::unbox(3L)),
     seasonal_results = rows_to_records(totals), rows = rows_to_records(rows))

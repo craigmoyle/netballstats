@@ -378,7 +378,7 @@ function renderEditorialLead(meta = state.meta) {
   const seasons = meta?.seasons || [];
   const latestSeason = seasons.length ? `${seasons[0]}` : "recent seasons";
   const matchCount = formatNumber(meta?.match_count);
-  const nationCount = formatNumber(meta?.team_count);
+  const nationCount = meta?.nation_count == null ? "multiple" : formatNumber(meta.nation_count);
 
   elements.editorialLeadHeadline.textContent = `${latestSeason} fixtures are on the shelf.`;
   elements.editorialLeadCopy.textContent = `${matchCount || "International"} matches across ${nationCount || "multiple"} nations — start with player leaders, then open a dossier.`;
@@ -506,6 +506,15 @@ function renderTeamTrendChart(trendRows, errorMessage = "") {
 }
 
 function renderPlayerTrendChart(trendRows, errorMessage = "") {
+  const nations = new Map();
+  trendRows.forEach((row) => {
+    if (!nations.has(row.player_id)) nations.set(row.player_id, new Set());
+    nations.get(row.player_id).add(row.squad_id ?? null);
+  });
+  const seriesNation = (row) => {
+    const ids = nations.get(row.player_id);
+    return ids.size !== 1 || ids.has(null) ? "Multiple nations" : row.squad_name;
+  };
   void runWithCharts(({ clearChart: clearChartSurface, renderTrendChart }) => {
     if (errorMessage) {
       clearChartSurface(elements.playerTrendChart, errorMessage);
@@ -517,9 +526,9 @@ function renderPlayerTrendChart(trendRows, errorMessage = "") {
       emptyMessage: "No results for these filters.",
       singleSeasonMessage: "Choose two or more seasons for a trend.",
       idAccessor: (row) => row.player_id,
-      labelAccessor: (row) => row.player_name,
+      labelAccessor: (row) => seriesNation(row) ? `${row.player_name} · ${seriesNation(row)}` : row.player_name,
       valueAccessor: (row) => intStatValue(row),
-      colourAccessor: (row, index) => resolveInternationalColour(row.squad_name, index)
+      colourAccessor: (row, index) => resolveInternationalColour(seriesNation(row), index)
     });
   }, elements.playerTrendChart);
 }
@@ -906,7 +915,7 @@ function applyMeta(meta) {
   // Summary cards
   if (elements.summaryMatches) elements.summaryMatches.textContent = formatNumber(meta.match_count) ?? "";
   if (elements.summaryPlayers) elements.summaryPlayers.textContent = formatNumber(meta.player_count) ?? "";
-  if (elements.summaryTeams) elements.summaryTeams.textContent = formatNumber(meta.team_count) ?? "";
+  if (elements.summaryTeams) elements.summaryTeams.textContent = formatNumber(meta.nation_count) ?? "";
   if (elements.homeOverview) {
     elements.homeOverview.hidden = false;
   }
@@ -977,7 +986,7 @@ async function loadPlayerLeaders(seq) {
       tr.append(
         createCell(String(index + 1)),
         playerTd,
-        createTeamCell(row.squad_name || "–", colour),
+        createTeamCell(row.squad_name || "Multiple nations", colour),
         createCell(formatStatLabel(playerStat)),
         createCell(formatNumber(statVal), "num"),
         createCell(formatNumber(row.match_count), "num"),

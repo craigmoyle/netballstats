@@ -44,17 +44,21 @@ main <- function() {
     "CREATE TABLE team_match_stats (stat text, match_value numeric)",
     "CREATE TABLE international_players (LIKE players)",
     "CREATE TABLE international_teams (LIKE teams)",
-    "CREATE TABLE international_matches (match_id integer, season integer, match_status text, competition_name text, home_squad_id integer, away_squad_id integer, player_stats_source text)",
-    "CREATE TABLE international_player_match_stats (stat text, match_value numeric, match_id integer, season integer, squad_id integer)",
+    "CREATE TABLE international_matches (match_id integer, season integer, match_status text, competition_name text, home_squad_id integer, away_squad_id integer, player_stats_source text, application_source text, home_squad_name text, away_squad_name text)",
+    "CREATE TABLE public_senior_womens_national_sides (application_source text, squad_id integer, squad_name text, nation text, canonical_id integer, display_name text)",
+    "INSERT INTO public_senior_womens_national_sides VALUES ('fixture',1,'Team','One',1,'Team'),('fixture',2,'Other','Two',2,'Other')",
+    "CREATE TABLE international_player_match_stats (stat text, match_value numeric, match_id integer, season integer, squad_id integer, player_id integer)",
+    "CREATE TABLE international_player_match_participation (player_id integer, match_id integer, season integer, squad_id integer, minutes_played numeric, quarters_played integer)",
     "INSERT INTO players VALUES (1, 'Player', 'Player', 'P')",
     "INSERT INTO player_aliases VALUES (1, 'Former Player', 'formerplayer')",
     "INSERT INTO international_players SELECT * FROM players",
     "INSERT INTO teams VALUES (1, 'Team', 'T', 'Team')",
     "INSERT INTO international_teams SELECT * FROM teams",
     "INSERT INTO matches VALUES (2025, 50, 45, 'complete')",
-    "INSERT INTO international_matches VALUES (1, 2025, 'complete', 'Test', 1, 2, 'playerStats')",
+    "INSERT INTO international_matches VALUES (1, 2025, 'complete', 'Test', 1, 2, 'playerStats', 'fixture', 'Team', 'Other')",
     "INSERT INTO player_match_stats VALUES ('gain', 1)",
-    "INSERT INTO international_player_match_stats VALUES ('gain', 1, 1, 2025, 1)",
+    "INSERT INTO international_player_match_stats VALUES ('gain', 1, 1, 2025, 1, 1)",
+    "INSERT INTO international_player_match_participation VALUES (1, 1, 2025, 1, 60, 4)",
     "INSERT INTO team_match_stats VALUES ('gain', 1)",
     "REVOKE ALL ON DATABASE postgres FROM PUBLIC",
     "GRANT CONNECT ON DATABASE postgres TO benchreader",
@@ -69,7 +73,7 @@ main <- function() {
     "has_table_privilege('benchreader', oid, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AS can_write",
     "FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'"
   ))
-  stopifnot(nrow(privileges) == 11L, all(privileges$can_select), !any(privileges$can_write),
+  stopifnot(nrow(privileges) == 13L, all(privileges$can_select), !any(privileges$can_write),
             "ask_stats_versions" %in% privileges$relname,
             !DBI::dbGetQuery(conn, "SELECT has_schema_privilege('benchreader', 'public', 'CREATE') AS allowed")$allowed[[1]],
             !DBI::dbGetQuery(conn, "SELECT has_database_privilege('benchreader', 'postgres', 'CREATE, TEMP') AS allowed")$allowed[[1]])
@@ -173,7 +177,7 @@ main <- function() {
       plan <- original(reader, paste("EXPLAIN (ANALYZE, VERBOSE, FORMAT TEXT)", query$query), query$params)[[1]]
       scans <- grep("(Seq Scan|Index Scan using [^ ]+|Index Only Scan using [^ ]+|Bitmap Heap Scan|Tid Scan) on public\\.(players|player_aliases|teams|matches|player_match_stats|team_match_stats|international_players|international_teams|international_matches|international_player_match_stats)( |$)", plan, value = TRUE)
       archive_tables <- if (domain == "domestic") c("players", "player_aliases", "teams", "matches", "player_match_stats", "team_match_stats") else
-        c("international_players", "international_teams", "international_matches", "international_player_match_stats")
+        c("international_players", "international_matches", "international_player_match_stats")
       stopifnot(all(vapply(archive_tables, function(table) any(grepl(paste0(" on public.", table, " "), scans, fixed = TRUE)), logical(1))),
                 all(grepl("never executed", scans, fixed = TRUE)))
     }

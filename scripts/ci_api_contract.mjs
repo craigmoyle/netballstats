@@ -105,6 +105,77 @@ assert.equal(result.response.status, 400);
 result = await request("/players?limit=2001");
 assert.equal(result.response.status, 400);
 
+// The base fixture includes school, club, mixed and unknown-source matches with
+// extreme stats, plus a player who appears only in those excluded matches.
+for (const prefix of ["", "/api"]) {
+  const meta = await request(`${prefix}/international/meta`);
+  assert.equal(meta.response.status, 200);
+  assert.match(meta.response.headers.get("cache-control") || "", /\bno-store\b/i);
+  assert.deepEqual(meta.body.seasons, [2024, 2023, 2022]);
+  assert.equal(meta.body.match_count, 9);
+  assert.equal(meta.body.nation_count, 3);
+  assert.ok(!meta.body.player_stats.includes("scopeLeakStat"));
+  assert.ok(meta.body.competitions.every((row) => !row.competition_name.startsWith("Fixture")));
+  const matches = await request(`${prefix}/international/matches?limit=200`);
+  assert.equal(matches.response.status, 200);
+  assert.equal(matches.body.matches.length, 9);
+  assert.ok(matches.body.matches.every((row) => row.match_id < 8891));
+  assert.ok(matches.body.matches.every((row) => Number.isInteger(row.home_canonical_id) && Number.isInteger(row.away_canonical_id)));
+  const filteredMatches = await request(`${prefix}/international/matches?season=2023&limit=200`);
+  assert.equal(filteredMatches.response.status, 200);
+  assert.ok(filteredMatches.body.matches.length > 0);
+  assert.ok(filteredMatches.body.matches.every((row) => row.season === 2023 && row.match_id < 8891));
+  const multiLeaders = await request(`${prefix}/international/leaders?type=player&stat=netPoints`);
+  assert.equal(multiLeaders.response.status, 200);
+  const multi = multiLeaders.body.leaders.find((row) => row.player_id === 9098);
+  assert.ok(multi);
+  assert.deepEqual([multi.total_value, multi.match_count, multi.squad_id, multi.squad_name], [12, 3, null, null]);
+  const multiSeries = await request(`${prefix}/international/player-season-series?stat=netPoints`);
+  assert.equal(multiSeries.response.status, 200);
+  const multiSeason = multiSeries.body.data.find((row) => row.player_id === 9098 && row.season === 2023);
+  assert.deepEqual([multiSeason.total_value, multiSeason.matches_played, multiSeason.squad_id, multiSeason.squad_name], [8, 2, null, null]);
+  const multiQuery = await request(`${prefix}/international/query`, {
+    method: "POST", body: JSON.stringify({ question: "Who had the most net points in 2023?" })
+  });
+  assert.equal(multiQuery.response.status, 200);
+  const multiRow = multiQuery.body.rows.find((row) => row.player_id === 9098);
+  assert.ok(multiRow);
+  assert.deepEqual([multiRow.total_value, multiRow.squad_id, multiRow.team_name], [8, null, "Multiple nations"]);
+  const players = await request(`${prefix}/international/players`);
+  assert.equal(players.response.status, 200);
+  assert.ok(!players.body.players.some((row) => row.player_id === 9099));
+  const multiDirectory = players.body.players.find((row) => row.player_id === 9098);
+  assert.deepEqual([multiDirectory.squad_name, multiDirectory.matches_played], ["Multiple nations", 3]);
+  const search = await request(`${prefix}/international/players?search=Excluded`);
+  assert.equal(search.response.status, 200);
+  assert.deepEqual(search.body.players, []);
+  const hiddenProfile = await request(`${prefix}/international/player-profile?player_id=9099`);
+  assert.equal(hiddenProfile.response.status, 404);
+  const profile = await request(`${prefix}/international/player-profile?player_id=9010`);
+  assert.equal(profile.response.status, 200);
+  assert.ok(!JSON.stringify(profile.body).includes("2031"));
+  for (const endpoint of ["leaders?type=player&stat=goals", "leaders?type=team&stat=goals",
+    "season-totals-series?stat=goals", "team-season-series?stat=goals", "player-season-series?stat=goals"]) {
+    const scoped = await request(`${prefix}/international/${endpoint}`);
+    assert.equal(scoped.response.status, 200, endpoint);
+    assert.doesNotMatch(JSON.stringify(scoped.body), /9999|Excluded Player|Fixture (School|Club|Mixed)/, endpoint);
+  }
+  const query = await request(`${prefix}/international/query`, {
+    method: "POST", body: JSON.stringify({ question: "Who has the most goals in the international archive?" })
+  });
+  assert.equal(query.response.status, 200);
+  assert.ok(query.body.query_budget.used <= 3);
+  assert.deepEqual(query.body.rows.map((row) => [row.player_id, row.total_value]), [[9010, 143]]);
+  const getQuery = await request(`${prefix}/international/query?question=${encodeURIComponent("Who has the most goals in the international archive?")}`);
+  assert.ok([404, 405].includes(getQuery.response.status));
+  assert.equal(getQuery.body.rows, undefined);
+  const emptyBodyQuery = await request(`${prefix}/international/query?question=${encodeURIComponent("Who has the most goals in the international archive?")}`, {
+    method: "POST", body: "{}"
+  });
+  assert.equal(emptyBodyQuery.response.status, 400);
+  assert.equal(emptyBodyQuery.body.rows, undefined);
+}
+
 result = await request("/international/players");
 assert.equal(result.response.status, 200);
 assert.match(result.body.coverage_note, /verified matches only/i);
@@ -122,8 +193,8 @@ assert.deepEqual(result.body.stats.games_played, [0]);
 assert.match(result.body.coverage_note, /verified matches only/i);
 result = await request("/international/player-profile?player_id=9010");
 assert.equal(result.response.status, 200);
-assert.deepEqual(result.body.stats.season_teams.map((row) => [row.season, row.squad_name, row.games]), [
-  [2024, "Australian Diamonds", 1], [2023, "Australian Diamonds", 2], [2022, "Australian Diamonds", 1]
+assert.deepEqual(result.body.stats.season_teams.map((row) => [row.season, row.squad_id, row.squad_name, row.games, row.season_games]), [
+  [2024, 901, "Australian Diamonds", 1, 1], [2023, 901, "Australian Diamonds", 2, 2], [2022, 901, "Australian Diamonds", 1, 1]
 ]);
 result = await request("/international/leaders?type=player&stat=goals");
 assert.equal(result.response.status, 200);
@@ -131,9 +202,17 @@ assert.equal(result.body.leaders.length, 1);
 assert.match(result.body.coverage_note, /verified matches only/i);
 assert.equal(result.body.leaders[0].total_value, 143);
 assert.equal(result.body.leaders[0].match_count, 3);
+assert.ok(Math.abs(result.body.leaders[0].average_value - 143 / 3) < 0.0001);
+assert.equal(result.body.leaders[0].squad_id, 901);
+assert.equal(result.body.leaders[0].squad_name, "Australian Diamonds");
+const playerCareer = result.body.leaders[0];
+result = await request("/international/leaders?type=player&stat=goals&stat_mode=average&seasons=2022,2023");
+assert.equal(result.response.status, 200);
+assert.deepEqual(result.body.leaders.map((row) => [row.player_id, row.total_value, row.match_count, row.average_value]), [[9010, 95, 2, 47.5]]);
 result = await request("/international/leaders?type=team&stat=goals");
 assert.equal(result.response.status, 200);
 assert.match(result.body.coverage_note, /verified team match stats/i);
+assert.doesNotMatch(result.body.coverage_note, /separate team IDs.*omit matches/i);
 assert.deepEqual(result.body.leaders.map((row) => [row.squad_id, row.total_value]), [[901, 194], [902, 121], [903, 60]]);
 result = await request("/international/leaders?type=team&stat=points");
 assert.equal(result.response.status, 200);
@@ -177,7 +256,10 @@ for (const endpoint of ["leaders?type=team&", "season-totals-series?", "team-sea
 result = await request("/international/player-season-series?stat=goals");
 assert.equal(result.response.status, 200);
 assert.match(result.body.coverage_note, /verified matches only/i);
-assert.deepEqual(result.body.data.map((row) => row.total_value), [45, 50, 48]);
+assert.deepEqual(result.body.data.map((row) => [row.squad_id, row.total_value]), [[901, 45], [901, 50], [901, 48]]);
+assert.equal(new Set(result.body.data.map((row) => `${row.player_id}:${row.season}`)).size, result.body.data.length);
+assert.equal(result.body.data.reduce((sum, row) => sum + row.total_value, 0), playerCareer.total_value);
+assert.equal(result.body.data.reduce((sum, row) => sum + row.matches_played, 0), playerCareer.match_count);
 result = await request("/international/season-totals-series?stat=goals");
 assert.equal(result.response.status, 200);
 assert.match(result.body.coverage_note, /verified stats for both teams/i);
@@ -220,6 +302,12 @@ result = await request("/international/query", {
 assert.equal(result.response.status, 200);
 assert.equal(result.body.intent_type, "team_wins");
 assert.match(result.body.coverage_note, /completed fixtures/i);
+for (const question of ["Which team has the most wins against New Zealand and England?", "Who has the most goals for Australia and Atlantis?", "Who has the most goals in school matches?"]) {
+  result = await request("/international/query", { method: "POST", body: JSON.stringify({ question }) });
+  assert.equal(result.response.status, 200);
+  assert.equal(result.body.status, "unsupported");
+  assert.deepEqual(result.body.rows, []);
+}
 for (const question of ["Which team has the highest percentage of wins against New Zealand?", "Which team has the highest per cent of wins against New Zealand?", "Which team has the highest ratio of wins against New Zealand?"]) {
   result = await request("/international/query", { method: "POST", body: JSON.stringify({ question }) });
   assert.equal(result.response.status, 200);
@@ -783,6 +871,8 @@ assert.equal(result.body.action, "answer");
 assert.equal(result.body.rows[0].measure, "team_match_score");
 assert.equal(result.body.rows[0].total_value, 72);
 assert.deepEqual(result.body.scope.seasons, [2022, 2023, 2024]);
+assert.match(result.body.scope.coverage, /senior women's national team catalogues/i);
+assert.doesNotMatch(result.body.scope.coverage, /separate source IDs.*omit matches/i);
 assert.doesNotMatch(result.body.scope.coverage, /participation metadata/);
 
 result = await request("/ask", {
