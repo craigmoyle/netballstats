@@ -69,7 +69,17 @@ http://:8080 {
 		}
 
 		handle {
-			try_files {path} {path}/ /index.html
+			try_files {path} {path}/
+			file_server
+		}
+	}
+
+	# Unknown pages get the styled 404 (with a real 404 status), not the home page.
+	handle_errors {
+		@notfound expression {err.status_code} == 404
+		handle @notfound {
+			header Cache-Control "no-cache"
+			rewrite * /404.html
 			file_server
 		}
 	}

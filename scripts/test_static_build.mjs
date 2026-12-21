@@ -9,7 +9,7 @@ import { runInNewContext } from 'node:vm';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'netball-static-build-'));
-const entries = ['assets', 'scripts/build_static.mjs', 'changelog', 'home-court-advantage', 'ideas', 'index.html', 'compare', 'league-composition', 'nwar', 'player', 'players', 'query', 'round', 'round-preview', 'scoreflow', 'team-logos', 'international'];
+const entries = ['404.html', 'assets', 'scripts/build_static.mjs', 'changelog', 'home-court-advantage', 'ideas', 'index.html', 'compare', 'league-composition', 'nwar', 'player', 'players', 'query', 'round', 'round-preview', 'scoreflow', 'team-logos', 'international'];
 const hash = (content) => createHash('sha256').update(content).digest('hex').slice(0, 10);
 
 function build() {
@@ -47,6 +47,10 @@ try {
   const queryHtml = await readFile(path.join(tempRoot, 'dist/query/index.html'), 'utf8');
   const internationalHtml = await readFile(path.join(tempRoot, 'dist/international/compare/index.html'), 'utf8');
   const playerHtml = await readFile(path.join(tempRoot, 'dist/player/index.html'), 'utf8');
+  const notFoundHtml = await readFile(path.join(tempRoot, 'dist/404.html'), 'utf8');
+  assert.match(notFoundHtml, /Page not found/);
+  assert.match(notFoundHtml, /styles\.[a-f0-9]{10}\.css/);
+  assert.doesNotMatch(notFoundHtml, /telemetry\./, 'The 404 page must not report arbitrary paths to telemetry');
   const changelogHtml = await readFile(path.join(tempRoot, 'dist/changelog/index.html'), 'utf8');
   const latestRelease = changelogHtml.indexOf('21 Dec 2026');
   const previousRelease = changelogHtml.indexOf('17 Dec 2026');

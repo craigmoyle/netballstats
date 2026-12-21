@@ -53,7 +53,7 @@ Do not add harness-specific instruction files (for example `.github/copilot-inst
 
 - `api/R/helpers.R` holds most validation, query building and transformation; extend it rather than duplicating. `R/stat_aliases.R` is the canonical stat label and alias table shared by the archive query, parser and Ask interpreters.
 - Multi-season filters use the parsed `seasons` array; preserve that shape.
-- Use `append_integer_in_filter()` for `IN (...)` clauses, never `ANY(ARRAY[...])`: the API must work on PostgreSQL and SQLite (local dev and tests). An empty vector adds no filter.
+- Use `append_integer_in_filter()` for `IN (...)` clauses, never `ANY(ARRAY[...])`: the API must work on PostgreSQL and SQLite (local dev and tests). `NULL` adds no filter; an empty vector matches nothing (`AND 1 = 0`), so pass `NULL` when you mean "no filter".
 - Points: do not call `fetch_player_game_high_rows()` / `fetch_team_game_high_rows()` with `stat = 'points'`. Use `fetch_player_points_high()` / `fetch_team_points_high()`. `points_record_badges()` uses those fetchers too.
 - Wrap `compute_archive_rank()` in `tryCatch`; a failed rank query must not crash its endpoint.
 - Each round-summary call runs about 50 queries; watch latency.
@@ -86,4 +86,6 @@ Do not add harness-specific instruction files (for example `.github/copilot-inst
 ## Known pitfalls and gaps
 
 - Do not add `ANY(ARRAY[...])`, fetch/XHR telemetry capture, or a second reveal observer (see above).
-- Open: the empty-vector semantics of `append_integer_in_filter()` (callers rely on it), global limits of the Ask continuation store, unknown URLs returning 200, and DB connections without SSL on the private network.
+- Ask the Stats continuations are per process and capped (128 tokens, 32 per client, 2 MB per catalogue, 120 s). A full store returns 503 and logs `ask_stats_continuation_full`; raise the caps in `R/ask_stats_continuation.R` if that event appears in production logs.
+- The platform Postgres has SSL off; API and job connections use `sslmode=disable` on the private Docker network. Enabling TLS is a platform change (see `deploy/vps/README.md`).
+- Unknown URLs return a styled 404 from `404.html` (Caddy `handle_errors`). Add new top-level pages to `build_static.mjs` and the Caddy routes will serve them; nothing falls back to the home page.

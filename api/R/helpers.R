@@ -624,8 +624,13 @@ row_to_record <- function(rows, index) {
 # @param prefix String prefix for parameter names (e.g., "season" → "season_1", "season_2", etc)
 # @return List with updated query and params
 append_integer_in_filter <- function(query, params, column_name, values, prefix) {
-  if (is.null(values) || !length(values)) {
+  # NULL means "no filter". An empty vector means "no value is allowed", so it must
+  # match nothing rather than silently widening the query to every row.
+  if (is.null(values)) {
     return(list(query = query, params = params))
+  }
+  if (!length(values)) {
+    return(list(query = paste0(query, " AND 1 = 0"), params = params))
   }
 
   placeholders <- character(length(values))

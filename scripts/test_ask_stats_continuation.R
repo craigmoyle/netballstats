@@ -899,3 +899,16 @@ main <- function() {
   cat("Ask the Stats continuation integration checks passed.\n")
 }
 main()
+
+# A full continuation store is a classed, distinguishable condition (reported as 503 by the API).
+local({
+  ask_stats_clear_continuations()
+  context <- new.env(parent = emptyenv())
+  context$domain <- "domestic"; context$version <- strrep("a", 64); context$catalog <- list(); context$used <- 0L
+  context$client <- strrep("b", 64); context$expires <- NULL
+  for (i in seq_len(32L)) ask_stats_issue_continuation(context, "clarify")
+  full <- tryCatch(ask_stats_issue_continuation(context, "clarify"), error = function(error) error)
+  stopifnot(inherits(full, "ask_stats_capacity"))
+  ask_stats_clear_continuations()
+  cat("Continuation capacity is a classed condition.\n")
+})
