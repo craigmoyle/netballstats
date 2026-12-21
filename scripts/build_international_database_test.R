@@ -30,6 +30,20 @@ assert_condition("complete fixture statuses are canonical", identical(matches$ma
 assert_condition("fixture teams are extracted", nrow(teams) == 2L)
 assert_condition("invalid scores stay missing at the low-level helper", is.na(safe_convert_number("bad")))
 
+names_map <- read_source_competition_names()
+assert_condition("source competition names cover the three World Cups",
+                 identical(sort(names_map$competition_name), c("Netball World Cup 2015", "Netball World Cup 2019", "Netball World Cup 2023")))
+named_matches <- data.frame(
+  competition_name = c(NA, "", "Source name", NA, NA),
+  application_source = c("nwc2023", "nwc2019", "nwc2015", "netball_aus", NA),
+  stringsAsFactors = FALSE
+)
+named_matches <- apply_source_competition_names(named_matches, names_map)
+assert_condition("blank World Cup names are filled from the reviewed mapping",
+                 identical(named_matches$competition_name[1:2], c("Netball World Cup 2023", "Netball World Cup 2019")))
+assert_condition("a name supplied by the source is never replaced", identical(named_matches$competition_name[[3]], "Source name"))
+assert_condition("unmapped sources stay unnamed", is.na(named_matches$competition_name[[4]]) && is.na(named_matches$competition_name[[5]]))
+
 raw_match <- list(roundNumber = 1L, matchNumber = 1L, matchId = 118560101L,
                   matchStatus = "complete", utcStartTime = "2022-05-07T00:05:00Z",
                   homeSquadId = 7176L, homeSquadName = "Mainland", homeSquadScore = 56L,
@@ -556,7 +570,14 @@ local({
   )
   saveRDS(payload, match_cache)
   unnamed <- collect_international_refresh()
-  assert_condition("unnamed competition is stored as missing", all(is.na(unnamed$international_matches$competition_name)))
+  assert_condition("unnamed World Cup source is named from the reviewed mapping",
+                   all(unnamed$international_matches$competition_name == "Netball World Cup 2019"))
+  get_all_international_competitions <<- function() data.frame(
+    comp_id = 10200L, competition_id = 10200L, competition_name = NA_character_,
+    season = 2017L, application_source = "netball_aus"
+  )
+  unmapped <- collect_international_refresh()
+  assert_condition("unnamed competition from an unmapped source is stored as missing", all(is.na(unmapped$international_matches$competition_name)))
 
   unlink(match_cache)
   wrap_netball_api_call <<- function(fn, ..., operation) {
