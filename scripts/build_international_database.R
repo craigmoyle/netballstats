@@ -683,11 +683,34 @@ assert_international_player_identities <- function(players, player_stats, partic
   invisible(TRUE)
 }
 
+# Champion Data leaves the competition name blank for the Netball World Cup sources.
+# A reviewed, source-keyed mapping fills only blank names; a name the source supplies always wins.
+read_source_competition_names <- function(path = file.path(repo_root_path, "config", "international-source-competition-names.csv")) {
+  mapping <- utils::read.csv(path, stringsAsFactors = FALSE)
+  if (!all(c("application_source", "competition_name") %in% names(mapping))) {
+    stop("International source competition names need application_source and competition_name columns.", call. = FALSE)
+  }
+  if (anyDuplicated(mapping$application_source) || any(!nzchar(trimws(mapping$application_source))) ||
+      any(!nzchar(trimws(mapping$competition_name)))) {
+    stop("International source competition names must be unique and non-blank.", call. = FALSE)
+  }
+  mapping
+}
+
+apply_source_competition_names <- function(matches, mapping) {
+  blank <- is.na(matches$competition_name) | !nzchar(trimws(matches$competition_name))
+  named <- mapping$competition_name[match(matches$application_source, mapping$application_source)]
+  use <- blank & !is.na(named)
+  matches$competition_name[use] <- named[use]
+  matches
+}
+
 collect_international_refresh <- function() {
   cache_dir <- trimws(Sys.getenv("NETBALL_STATS_INTERNATIONAL_CACHE_DIR", ""))
   force_refresh <- identical(tolower(Sys.getenv("NETBALL_STATS_REFRESH_FORCE", "false")), "true")
   competitions <- get_all_international_competitions()
   competitions <- competitions[order(competitions$comp_id, decreasing = TRUE), , drop = FALSE]
+  source_competition_names <- read_source_competition_names()
 
   all_matches <- list()
   all_teams <- list()
@@ -749,6 +772,7 @@ collect_international_refresh <- function() {
     } else {
       NA_character_
     }
+    matches <- apply_source_competition_names(matches, source_competition_names)
     matches$stats_source <- NA_character_
     matches$player_stats_source <- NA_character_
     all_teams[[length(all_teams) + 1L]] <- extract_teams(matches)

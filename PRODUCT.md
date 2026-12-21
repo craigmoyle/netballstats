@@ -72,7 +72,6 @@ The archive covers the ANZ Championship (2008-2016) and Super Netball (2017 onwa
 
 ## Known product gaps
 
-- International World Cup fixtures without a competition name (184 at the 13 Dec 2026 snapshot) cannot be filtered by tournament.
 - Zero-downtime deploys need release-aware routing in the shared edge.
 
 ## Design Context
