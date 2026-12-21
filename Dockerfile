@@ -55,5 +55,5 @@ EXPOSE 8000
 
 USER netballstats
 
-# Run plumber without loading project .Rprofile (which triggers renv)
-CMD ["Rscript", "--no-restore", "--no-save", "--no-site-file", "-e", "Sys.setenv(R_PROFILE=''); pr <- plumber::plumb('api/plumber.R'); pr$run(host = Sys.getenv('NETBALL_STATS_HOST', '0.0.0.0'), port = as.integer(Sys.getenv('PORT', Sys.getenv('NETBALL_STATS_PORT', '8000'))))"]
+# Run plumber (one or more workers) without loading project .Rprofile (which triggers renv)
+CMD ["bash", "scripts/run_api_workers.sh"]

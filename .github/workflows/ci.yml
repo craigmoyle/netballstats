@@ -36,10 +36,11 @@ jobs:
           STATS_TELEMETRY_REPORT_PASSWORD=reporter
           EOF
           chmod 0600 "$env_file"
-          bash -n deploy/vps/deploy.sh deploy/vps/github-deploy-receiver.sh scripts/test_vps_deploy.sh
+          bash -n deploy/vps/deploy.sh deploy/vps/github-deploy-receiver.sh scripts/test_vps_deploy.sh scripts/run_api_workers.sh scripts/test_api_workers_config.sh
           docker compose --env-file "$env_file" -f deploy/vps/compose.yaml --profile jobs config -q
           ./scripts/test_vps_deploy.sh
           ./scripts/test_github_deploy_receiver.sh
+          ./scripts/test_api_workers_config.sh
           docker build -f deploy/vps/Dockerfile.web -t netball-stats-web:ci .
           docker run --rm --entrypoint caddy netball-stats-web:ci validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
