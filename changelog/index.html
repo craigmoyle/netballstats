@@ -66,6 +66,25 @@
       <section class="changelog-stack" aria-label="Recent updates">
         <article class="panel changelog-entry reveal">
           <div class="changelog-entry__header">
+            <p class="results-panel__eyebrow">21 Dec 2026</p>
+            <h2>Steadier archive and a fix for international player search.</h2>
+            <p class="panel__lead">Behind-the-scenes reliability work, plus one visible fix: international player search now finds full names.</p>
+          </div>
+          <ul class="changelog-list">
+            <li>International player search matches full names and any capitalisation, so "Liz Watson" and "Watson" both work.</li>
+            <li>Data refreshes now build the new archive off to the side and switch it in at the end, so pages are not left waiting while it rebuilds.</li>
+            <li>The API runs two workers, so one slow request no longer holds up everyone else, and it reconnects to the database on its own after a restart.</li>
+            <li>Site metadata and the round recap and preview can be cached by your browser for a few minutes. After a refresh, those pages can take up to 30 minutes to show the newest round or refresh time. Errors are never cached.</li>
+            <li>Malformed or oversized requests now get a clear error instead of a server failure.</li>
+          </ul>
+          <div class="changelog-link-list">
+            <a class="changelog-link" href="/international/players/">Open international players</a>
+            <a class="changelog-link" href="/round/">Open round recap</a>
+          </div>
+        </article>
+
+        <article class="panel changelog-entry reveal">
+          <div class="changelog-entry__header">
             <p class="results-panel__eyebrow">17 Dec 2026</p>
             <h2>Editorial refresh, clearer charts and Changelog back in the menu.</h2>
             <p class="panel__lead">The refreshed editorial design and the updated international archive scope are live in production.</p>
