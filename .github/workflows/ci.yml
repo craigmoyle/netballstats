@@ -147,6 +147,7 @@ jobs:
               scripts/test_international_scope_health.R \
               scripts/build_international_database_test.R \
               scripts/test_build_database_memory_guard.R \
+              scripts/test_build_database_staging.R \
               scripts/test_player_reference_data.R \
               scripts/test_player_directory_sqlite.R \
               scripts/test_bootstrap_fixtures.R
