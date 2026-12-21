@@ -36,6 +36,9 @@ services:
       start_period: 30s
     mem_limit: 768m
     cpus: 1.0
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
     logging: &bounded-logs
       driver: json-file
       options:
@@ -45,7 +48,6 @@ services:
       stats_proxy:
         ipv4_address: 172.30.10.3
       stats_db:
-      stats_egress:
 
   stats-web:
     image: ${STATS_WEB_IMAGE:-netball-stats-web:vps}

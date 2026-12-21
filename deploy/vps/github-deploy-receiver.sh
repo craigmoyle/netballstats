@@ -175,7 +175,13 @@ if ! env -i PATH="$PATH" NETBALL_STATS_DEPLOY_COMMIT="$commit" NETBALL_STATS_DEP
     echo "Deployment failed and previous stats.env could not be restored. Previous source retained at $backup." >&2
     exit 1
   fi
-  echo "Deployment failed. Previous source retained at $backup." >&2
+  # deploy.sh rolled the images back; put the matching source back too so the
+  # refresh timers do not run the new compose file against the old image.
+  if rm -rf /opt/netball/netballstats && mv -T "$backup" /opt/netball/netballstats; then
+    echo "Deployment failed. Previous source and environment restored." >&2
+  else
+    echo "Deployment failed and previous source could not be restored. Previous source retained at $backup." >&2
+  fi
   exit 1
 fi
 

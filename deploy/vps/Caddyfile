@@ -3,6 +3,7 @@
 	auto_https off
 	servers {
 		trusted_proxies static 172.30.50.0/24
+		trusted_proxies_strict
 	}
 }
 
@@ -23,9 +24,17 @@ http://:8080 {
 	route {
 		@api path /api/* /meta /health /live /ready /telemetry /feedback
 		handle @api {
+			# Largest legitimate body is 8 KB (telemetry); refuse more before the API buffers it.
+			request_body {
+				max_size 16KB
+			}
 			reverse_proxy stats-api:8000 {
 				header_up X-Forwarded-For {client_ip}
 				header_up X-Real-IP {client_ip}
+				# Longest API statement timeout is 45s.
+				transport http {
+					response_header_timeout 60s
+				}
 			}
 		}
 

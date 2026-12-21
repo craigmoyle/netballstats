@@ -98,7 +98,8 @@ write_weekly_usage_report <- function() {
   source(file.path(Sys.getenv("NETBALL_STATS_REPO_ROOT", "."), "api", "R", "telemetry_sink.R"), local = TRUE)
   connection <- telemetry_db_connect(
     user = Sys.getenv("NETBALL_STATS_TELEMETRY_REPORT_USER", "netballstats_telemetry_reporter"),
-    password = Sys.getenv("NETBALL_STATS_TELEMETRY_REPORT_PASSWORD", "")
+    password = Sys.getenv("NETBALL_STATS_TELEMETRY_REPORT_PASSWORD", ""),
+    statement_timeout_ms = 0L # the report prunes and reads whole tables
   )
   on.exit(DBI::dbDisconnect(connection), add = TRUE)
   DBI::dbExecute(connection, "DELETE FROM telemetry.events WHERE received_at < now() - interval '90 days'")

@@ -232,14 +232,30 @@ open_db <- function() {
 # @return Valid DBI database connection object
 # @note Uses global .persistent_conn variable for connection pooling
 get_db_conn <- function() {
-  if (!is.null(.persistent_conn) && DBI::dbIsValid(.persistent_conn)) {
+  # dbIsValid() only checks the local handle, so probe the server to notice a
+  # restarted or failed-over database.
+  if (!is.null(.persistent_conn) && DBI::dbIsValid(.persistent_conn) &&
+      !inherits(tryCatch(DBI::dbGetQuery(.persistent_conn, "SELECT 1"), error = function(e) e), "error")) {
     return(.persistent_conn)
   }
-  if (!is.null(.persistent_conn)) {
-    tryCatch(DBI::dbDisconnect(.persistent_conn), error = function(e) NULL)
-  }
+  reset_db_conn()
   .persistent_conn <<- open_database_connection()
   .persistent_conn
+}
+
+# Drop the shared connection so the next get_db_conn() reconnects.
+reset_db_conn <- function() {
+  if (!is.null(.persistent_conn)) {
+    tryCatch(DBI::dbDisconnect(.persistent_conn), error = function(e) NULL)
+    .persistent_conn <<- NULL
+  }
+  invisible(NULL)
+}
+
+# plumber's res$setHeader() appends; overwrite so one header name has one value.
+set_response_header <- function(res, name, value) {
+  res$headers[[name]] <- value
+  invisible(res)
 }
 
 json_success <- function(res, data) {
@@ -249,6 +265,7 @@ json_success <- function(res, data) {
 
 json_error <- function(res, status, message) {
   res$status <- status
+  set_response_header(res, "Cache-Control", "no-store")
   list(error = jsonlite::unbox(as.character(message)[[1]]))
 }
 
