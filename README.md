@@ -4,7 +4,7 @@
 
 ## What’s in the app
 
-- multi-season leaderboard and comparison views from 2017 onward
+- multi-season leaderboard and comparison views (ANZ Championship from 2008, Super Netball from 2017)
 - team and player leaderboard charts plus season trend lines
 - natural-language “Ask the stats” queries with parsed query explanations
 - player directory and player profile pages with career and season summaries
@@ -59,6 +59,7 @@ International data is refreshed using the `scripts/build_international_database.
 Operating guidance for coding agents lives in standard repo-root files rather than harness-specific config:
 
 - **[AGENTS.md](./AGENTS.md)** — architecture, validation, deployment, API/frontend conventions
+- **[PRODUCT.md](./PRODUCT.md)** — product spec: workflows, domain rules, data freshness, privacy, non-goals, design context
 - **[CLAUDE.md](./CLAUDE.md)** — product voice and UX principles
 - **[DESIGN.md](./DESIGN.md)** — design tokens and component rules
 

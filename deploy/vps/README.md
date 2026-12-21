@@ -81,6 +81,37 @@ Client → edge (TLS, `netball-vps`) → `stats-web` (static files, headers, API
 
 Run a job manually with `sudo docker compose --env-file /opt/netball/stats.env -f compose.yaml --profile jobs run --rm --no-deps <service>`.
 
+## Operations runbook
+
+### Run a domestic refresh now
+
+```sh
+sudo systemctl start --no-block netball-stats-full.service
+sudo journalctl -u netball-stats-full.service -f      # ends with "Database written ... matches" and "Deactivated successfully"
+```
+
+A full rebuild takes about five minutes. It builds in the `build_stage` schema and swaps in at the end, so the API keeps serving the previous archive meanwhile. Requirements: `netballstats_owner` can `CREATE` in the database, and there is about one extra archive of free disk (the database is about 2 GB). If the build fails it rolls back, including `build_stage`, and the live tables are untouched.
+
+### After any refresh
+
+```sh
+curl -s https://statsball.net/api/health            # status ok, refreshed_at updated
+sudo docker logs --since 10m netball-stats-stats-api-1 2>&1 | grep -c 'level=ERROR'     # expect 0
+sudo docker exec netball-db-1 psql -U netball_host_admin -d netballstats -tA -c \
+  "select c.relname from pg_class c where c.relnamespace='public'::regnamespace and c.relkind='r'
+   and not has_table_privilege('netballstats_api', c.oid, 'SELECT')"                   # expect no rows
+```
+
+If any table is listed or the API logs `permission denied` (`RPostgres_error_42501`), the swap lost the API role's grants. Restore them as the table owner or admin, then fix the cause:
+
+```sql
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO netballstats_api;
+```
+
+### API workers
+
+`stats-api` runs two workers (`NETBALL_STATS_API_WORKERS`). Check with `sudo docker exec netball-stats-stats-api-1 ps -eo args | grep -c '[p]lumb'` (expect 2) and `sudo docker stats --no-stream`. About 150 MB per worker on small data; the container limit is 1280 MB. If one worker exits, the container exits and Docker restarts both. Changing the count means changing the compose value and the Caddyfile upstream list together.
+
 ## Ask the Stats catalogue generations
 
 The API uses a per-process, version-checked catalogue cache. Single-use clarification and builder continuations also live only in that process; they expire after two minutes or on restart or database reconnection. Keep one API worker: multiple workers require shared atomic continuation state before they can safely handle these flows. Archive writers create `public.ask_stats_versions` and `public.ask_stats_version_history` under their existing database owner; the current row has one opaque 256-bit random token per domain. A domestic rebuild, each fixture insert or conflict update, and an international publication update their own token in the same transaction as the archive write. A failed transaction changes neither. The version tables, cache and continuations store no questions or prompts.
