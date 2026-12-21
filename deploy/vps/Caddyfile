@@ -28,7 +28,16 @@ http://:8080 {
 			request_body {
 				max_size 16KB
 			}
-			reverse_proxy stats-api:8000 {
+			# One slow request only stalls the clients hashed to its worker. Keep this list
+			# in step with NETBALL_STATS_API_WORKERS in compose.yaml (ports 8000..8000+N-1).
+			# Hashing by client IP keeps per-process state (rate limits, Ask the Stats
+			# continuations) correct, because a client always reaches the same worker.
+			reverse_proxy stats-api:8000 stats-api:8001 {
+				lb_policy client_ip_hash
+				lb_try_duration 3s
+				lb_try_interval 250ms
+				fail_duration 10s
+				max_fails 1
 				header_up X-Forwarded-For {client_ip}
 				header_up X-Real-IP {client_ip}
 				# Longest API statement timeout is 45s.
