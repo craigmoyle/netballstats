@@ -12,7 +12,7 @@ const temp = await mkdtemp(path.join(os.tmpdir(), 'netball-chart-browser-'));
 let server;
 let browser;
 try {
-  for (const entry of ['assets', 'scripts/build_static.mjs', 'changelog', 'home-court-advantage', 'ideas', 'index.html', 'compare', 'league-composition', 'nwar', 'player', 'players', 'query', 'round', 'round-preview', 'scoreflow', 'team-logos', 'international']) {
+  for (const entry of ['404.html', 'assets', 'scripts/build_static.mjs', 'changelog', 'home-court-advantage', 'ideas', 'index.html', 'compare', 'league-composition', 'nwar', 'player', 'players', 'query', 'round', 'round-preview', 'scoreflow', 'team-logos', 'international']) {
     await cp(path.join(root, entry), path.join(temp, entry), { recursive: true });
   }
   await symlink(path.join(root, 'node_modules'), path.join(temp, 'node_modules'), 'dir');
