@@ -56,7 +56,7 @@ source(file.path(repo_root_path, "R", "ask_stats_international_seasonal.R"), loc
 .international_meta_cache <- new.env(parent = emptyenv())
 
 set_public_cache_headers <- function(res, max_age = 300L) {
-  res$setHeader("Cache-Control", paste0("public, max-age=", as.integer(max_age)))
+  set_response_header(res, "Cache-Control", paste0("public, max-age=", as.integer(max_age)))
 }
 
 # Middleware: Per-client rate limiter using sliding window
@@ -69,8 +69,8 @@ request_limiter <- local({
   entries <- new.env(parent = emptyenv())
   # Cache rate-limit config at build time — Sys.getenv is called once, not
   # on every request, since these values don't change while the process is live.
-  window_seconds <- as.integer(Sys.getenv("NETBALL_STATS_RATE_LIMIT_WINDOW_SECONDS", "60"))
-  max_requests   <- as.integer(Sys.getenv("NETBALL_STATS_RATE_LIMIT_MAX_REQUESTS", "60"))
+  window_seconds <- parse_positive_env_int("NETBALL_STATS_RATE_LIMIT_WINDOW_SECONDS", 60L)
+  max_requests   <- parse_positive_env_int("NETBALL_STATS_RATE_LIMIT_MAX_REQUESTS", 60L)
   prune_interval <- 600L   # prune stale entries every 10 minutes
   last_prune     <- as.numeric(Sys.time())
 
@@ -109,6 +109,7 @@ request_limiter <- local({
 
     if (current$count > max_requests) {
       res$status <- 429
+      res$setHeader("Retry-After", as.character(max(1L, ceiling(window_seconds - (now - current$start)))))
       return(list(error = "Rate limit exceeded. Try again shortly."))
     }
 
@@ -320,7 +321,7 @@ telemetry_sanitise_properties <- function(properties) {
     }
 
     scalar <- value[[1]]
-    if (is.na(scalar)) {
+    if (!is.atomic(scalar) || length(scalar) != 1L || is.na(scalar)) {
       next
     }
 
@@ -437,7 +438,9 @@ parse_browser_telemetry_request <- function(req) {
     stop("Telemetry event name is not allowed.", call. = FALSE)
   }
 
-  payload$uri <- telemetry_trim_string(payload$uri, 200L)
+  # Mirror the browser's sanitising: no query string or fragment, no player ids.
+  payload$uri <- telemetry_trim_string(sub("[?#].*$", "", telemetry_trim_string(payload$uri, 400L)), 200L)
+  payload$uri <- sub("/player/[0-9]+(?=/|$)", "/player/:id", payload$uri, perl = TRUE)
   payload$properties <- telemetry_sanitise_properties(payload$properties)
   payload$context <- telemetry_sanitise_context(payload$context)
   default_traffic_class <- telemetry_default_traffic_class(req)
@@ -446,6 +449,15 @@ parse_browser_telemetry_request <- function(req) {
   }
 
   list(kind = kind, payload = payload)
+}
+
+# Browsers always send Origin on cross-site POSTs. Reject those from unknown sites
+# (a text/plain POST needs no CORS preflight); same-origin and non-browser clients pass.
+cross_site_post_rejected <- function(req) {
+  origin <- trimws(as.character(req$HTTP_ORIGIN %||% "")[[1]])
+  if (!nzchar(origin) || origin %in% allowed_origins()) return(FALSE)
+  host <- tolower(trimws(as.character(req$HTTP_HOST %||% "")[[1]]))
+  !(nzchar(host) && tolower(sub("^https?://", "", origin)) == host)
 }
 
 request_telemetry_ignored <- function(path) {
@@ -659,16 +671,40 @@ database_health_check <- function(include_metadata = FALSE) {
   list(ok = TRUE, metadata = metadata)
 }
 
+# /health and /ready are public and probed often; reuse a passing result for 10s.
+.health_cache <- new.env(parent = emptyenv())
+cached_health_check <- function() {
+  cached <- .health_cache$result
+  if (!is.null(cached) && as.numeric(difftime(Sys.time(), .health_cache$ts, units = "secs")) < 10) {
+    return(cached)
+  }
+  result <- database_health_check(include_metadata = TRUE)
+  if (isTRUE(result$ok)) {
+    .health_cache$result <- result
+    .health_cache$ts <- Sys.time()
+  } else {
+    .health_cache$result <- NULL
+  }
+  result
+}
+
 handle_request_error <- function(error, res, timeout_message = "The query took too long. Try narrowing to a specific season or player.") {
   msg <- conditionMessage(error)
   timeout <- grepl("statement timeout|canceling statement|query_canceled", msg, ignore.case = TRUE)
+  # Connection-level database failures (no SQLSTATE, or class 08/53/57P/58/XX) are ours, not the client's.
+  state <- sub("^RPostgres_error_", "", grep("^RPostgres_error_", class(error), value = TRUE)[1L])
+  db_down <- inherits(error, "RPostgres_error") && !timeout &&
+    (is.na(state) || grepl("^(08|53|57P|58|XX)", state))
   api_log(
-    if (timeout) "WARN" else "INFO",
-    if (timeout) "request_timeout" else "request_rejected",
+    if (db_down) "ERROR" else if (timeout || is.null(conditionCall(error))) "WARN" else "ERROR",
+    if (db_down) "request_db_failed" else if (timeout) "request_timeout" else "request_rejected",
     error_class = class(error)[[1]] %||% "unknown",
     error_message = substr(msg, 1L, 200L)
   )
-  if (timeout) {
+  if (db_down) {
+    if (is.na(state)) reset_db_conn()
+    json_error(res, 503, "The statistics API is currently unavailable. Please try again shortly.")
+  } else if (timeout) {
     json_error(res, 503, timeout_message)
   } else {
     json_error(res, 400, "Invalid request parameters.")
@@ -1073,7 +1109,7 @@ function() {
 #* @get /ready
 #* @get /api/ready
 function(res) {
-  readiness <- database_health_check(include_metadata = TRUE)
+  readiness <- cached_health_check()
   if (!readiness$ok) {
     return(json_error(res, 503, readiness$error))
   }
@@ -1087,7 +1123,7 @@ function(res) {
 #* @get /health
 #* @get /api/health
 function(res) {
-  health <- database_health_check(include_metadata = TRUE)
+  health <- cached_health_check()
   if (!health$ok) {
     return(json_error(res, 503, health$error))
   }
@@ -1137,6 +1173,8 @@ function(res) {
       served_stale_cache = !is.null(cached)
     )
     if (!is.null(cached)) {
+      # Back off so every request does not re-run the slow build: retry in ~60s.
+      .meta_cache[["meta"]] <- list(payload = cached$payload, ts = Sys.time() - 1740)
       return(cached$payload)
     }
     json_error(res, 503, "Metadata is temporarily unavailable. Try again shortly.")
@@ -1151,6 +1189,9 @@ function(res) {
 #* @post /telemetry
 #* @post /api/telemetry
 function(req, res) {
+  if (cross_site_post_rejected(req)) {
+    return(json_error(res, 403L, "Cross-site requests are not allowed."))
+  }
   if (!browser_telemetry_enabled()) {
     res$status <- 204
     return(list())
@@ -1203,6 +1244,9 @@ function(req, res) {
 #* @post /feedback
 #* @post /api/feedback
 function(req, res) {
+  if (cross_site_post_rejected(req)) {
+    return(json_error(res, 403L, "Cross-site requests are not allowed."))
+  }
   if (!enforce_feedback_rate_limit(req, res)) {
     return(list(error = "Feedback rate limit exceeded. Try again later."))
   }
@@ -1572,9 +1616,7 @@ function(season = "", res) {
         build_round_preview_payload(conn, season = season)
       )
     }, error = function(e) {
-      api_log("ERROR", "round_preview_build_failed",
-        error_message = substr(conditionMessage(e), 1L, 500L),
-        stack_trace = paste(head(deparse(traceback()), 10), collapse = "; "))
+      api_log("ERROR", "round_preview_build_failed", error_class = class(e)[[1]] %||% "unknown")
       stop(e)
     })
     
@@ -2778,6 +2820,9 @@ function(question = "", res) {
   if (!nzchar(question)) {
     return(json_error(res, 400, "Question text is required."))
   }
+  if (nchar(question) > 500L) {
+    return(json_error(res, 413L, "question must be 500 characters or fewer."))
+  }
   
   tryCatch({
     result <- ask_the_stats_parse(question)
@@ -2805,7 +2850,7 @@ function(question = "", res) {
 #* @get /api/international/meta
 function(res) {
   # Classification can change independently of the archive refresh.
-  res$setHeader("Cache-Control", "no-store")
+  set_response_header(res, "Cache-Control", "no-store")
   conn <- tryCatch(get_db_conn(), error = function(error) error)
   if (inherits(conn, "error")) {
     return(database_unavailable(res, conn))
@@ -2921,7 +2966,10 @@ function(search = "", limit = "2000", res) {
     params <- list()
 
     if (!is.null(parsed_search)) {
-      params$search_pattern <- paste0("%", parsed_search, "%")
+      # search_name is stored normalised (lowercase, letters and digits only).
+      normalized_search <- normalize_player_search_name(parsed_search)
+      if (!nzchar(normalized_search)) stop("search must include a searchable letter or digit.", call. = FALSE)
+      params$search_pattern <- paste0("%", normalized_search, "%")
       query <- paste(query, if (has_participation) "AND p.search_name LIKE ?search_pattern"
                              else "AND search_name LIKE ?search_pattern")
     }
@@ -3182,6 +3230,18 @@ function(season = "", seasons = "", limit = "20", res) {
 
 #* @plumber
 function(pr) {
+  # plumber parses JSON bodies before the handlers run; report malformed ones as 400, not 500.
+  pr$setErrorHandler(function(req, res, err) {
+    print(err)
+    res$serializer <- plumber::serializer_unboxed_json()
+    if (grepl("lexical error|parse error|premature EOF|trailing garbage|invalid char in json", conditionMessage(err))) {
+      res$status <- 400L
+      return(list(error = "Request body must be valid JSON."))
+    }
+    res$status <- 500L
+    list(error = "500 - Internal server error")
+  })
+
   # Startup warmup: populate in-process caches before the first request arrives.
   # Runs synchronously during process startup. Adds ~2-4s to cold-start time
   # but eliminates the first-hit DB penalty for the most common endpoints.

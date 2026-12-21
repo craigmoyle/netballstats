@@ -3037,6 +3037,28 @@ if (identical(scalar_value(meta$build_mode), 'ci-fixture')) {
   }
   check_step('API: international route aliases exclude non-national fixtures and identities')
 }
+# Hardening regressions: single Cache-Control value, 400 for malformed JSON, input caps, search normalising.
+cache_control_of <- function(path) paste(httr::headers(httr::GET(build_endpoint_url(base_url, path), httr::timeout(30)))[['cache-control']], collapse = ', ')
+assert_true(identical(cache_control_of('/meta'), 'public, max-age=1800'), '/meta must send exactly one public Cache-Control value.')
+assert_true(identical(cache_control_of('/round-summary?season=2099'), 'no-store'), 'Error responses must not be cacheable.')
+for (json_path in c('/telemetry', '/feedback', '/ask', '/query', '/international/query')) {
+  bad_json <- httr::POST(build_endpoint_url(base_url, json_path), httr::content_type_json(), body = '{bad', httr::timeout(30))
+  assert_true(identical(httr::status_code(bad_json), 400L), paste(json_path, 'must reject malformed JSON with 400.'))
+}
+long_question <- httr::POST(build_endpoint_url(base_url, '/ask-the-stats'), body = list(question = strrep('goals ', 100)), encode = 'form', httr::timeout(30))
+assert_true(identical(httr::status_code(long_question), 413L), '/ask-the-stats must cap question length.')
+cross_site <- httr::POST(build_endpoint_url(base_url, '/telemetry'), httr::add_headers(Origin = 'https://evil.example'),
+                         httr::content_type('text/plain'), body = '{}', httr::timeout(30))
+assert_true(identical(httr::status_code(cross_site), 403L), 'Cross-site POSTs must be rejected.')
+intl_directory <- request_json(base_url, '/international/players', query = list(limit = 50))$players
+if (length(intl_directory)) {
+  intl_name <- as.character(scalar_value(intl_directory[[1]]$player_name))
+  intl_found <- request_json(base_url, '/international/players', query = list(search = toupper(intl_name)))$players
+  assert_true(scalar_value(intl_directory[[1]]$player_id) %in% vapply(intl_found, function(row) scalar_value(row$player_id), numeric(1)),
+              'International search must match mixed-case, spaced names.')
+}
+check_step('API: cache headers, malformed JSON, input caps, cross-site POSTs and international search')
+
 if (length(international_meta$player_stats) > 0 && scalar_value(international_meta$match_count) > 0) {
   international_stat <- as.character(international_meta$player_stats[[1]])
   international_query <- request_json_post(base_url, '/international/query', list(

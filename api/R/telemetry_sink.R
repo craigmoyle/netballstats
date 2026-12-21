@@ -15,7 +15,8 @@ telemetry_sink_mode <- function() {
 }
 
 telemetry_db_connect <- function(user = Sys.getenv("NETBALL_STATS_TELEMETRY_DB_USER", ""),
-                                 password = Sys.getenv("NETBALL_STATS_TELEMETRY_DB_PASSWORD", "")) {
+                                 password = Sys.getenv("NETBALL_STATS_TELEMETRY_DB_PASSWORD", ""),
+                                 statement_timeout_ms = 3000L) {
   DBI::dbConnect(
     RPostgres::Postgres(),
     host = Sys.getenv("NETBALL_STATS_TELEMETRY_DB_HOST"),
@@ -23,7 +24,10 @@ telemetry_db_connect <- function(user = Sys.getenv("NETBALL_STATS_TELEMETRY_DB_U
     dbname = Sys.getenv("NETBALL_STATS_TELEMETRY_DB_NAME"),
     user = user,
     password = password,
-    sslmode = Sys.getenv("NETBALL_STATS_TELEMETRY_DB_SSLMODE", "disable")
+    sslmode = Sys.getenv("NETBALL_STATS_TELEMETRY_DB_SSLMODE", "disable"),
+    # The API is single-threaded: a slow telemetry database must not stall every request.
+    connect_timeout = 3L,
+    options = sprintf("-c statement_timeout=%d", as.integer(statement_timeout_ms))
   )
 }
 
@@ -67,7 +71,8 @@ store_browser_telemetry <- function(record) {
   connection <- telemetry_db_connect()
   on.exit(DBI::dbDisconnect(connection), add = TRUE)
   context <- record$context
-  properties <- jsonlite::toJSON(record$properties, auto_unbox = TRUE, null = "null")
+  # An empty R list serialises as [], but the column holds objects.
+  properties <- if (length(record$properties)) jsonlite::toJSON(record$properties, auto_unbox = TRUE, null = "null") else "{}"
 
   DBI::dbExecute(connection, paste(
     "INSERT INTO telemetry.events",
