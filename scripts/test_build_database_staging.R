@@ -31,13 +31,17 @@ if (nzchar(Sys.getenv("NETBALL_STATS_DATABASE_URL", ""))) {
   conn <- open_database_connection()
   on.exit(DBI::dbDisconnect(conn), add = TRUE)
   DBI::dbBegin(conn)
+  DBI::dbExecute(conn, "CREATE ROLE zz_swap_reader NOLOGIN")
   DBI::dbExecute(conn, "CREATE TABLE public.zz_swap_probe (v TEXT)")
+  DBI::dbExecute(conn, "GRANT SELECT ON public.zz_swap_probe TO zz_swap_reader")
   DBI::dbExecute(conn, "INSERT INTO public.zz_swap_probe VALUES ('old')")
   DBI::dbExecute(conn, "CREATE SCHEMA build_stage")
   DBI::dbExecute(conn, "CREATE TABLE build_stage.zz_swap_probe (v TEXT)")
   DBI::dbExecute(conn, "INSERT INTO build_stage.zz_swap_probe VALUES ('new')")
   publish_staged_tables(conn, "zz_swap_probe")
   assert_true(identical(DBI::dbGetQuery(conn, "SELECT v FROM zz_swap_probe")$v, "new"), "Swap must publish the staged table.")
+  assert_true(DBI::dbGetQuery(conn, "SELECT has_table_privilege('zz_swap_reader', 'public.zz_swap_probe', 'SELECT') AS ok")$ok,
+              "Swap must keep the live table's grants (the API role reads through SELECT grants).")
   assert_true(!DBI::dbGetQuery(conn, "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'build_stage') AS e")$e, "Swap must remove build_stage.")
   DBI::dbRollback(conn)
 }
