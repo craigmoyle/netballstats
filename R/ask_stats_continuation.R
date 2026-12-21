@@ -30,7 +30,10 @@ ask_stats_issue_continuation <- function(context, state) {
       !grepl("^[0-9a-f]{64}$", context$client)) stop("Invalid continuation client.", call. = FALSE)
   client_count <- sum(vapply(keys, function(key) identical(.ask_stats_continuations[[key]]$client, context$client), logical(1)))
   if (length(keys) >= 128L || client_count >= 32L || !is.finite(bytes) || bytes > 2097152 || retained + bytes > 16777216) {
-    stop("Continuation capacity reached.", call. = FALSE)
+    # Classed so the API can report a busy store as 503 and log it distinctly (limits:
+    # 128 tokens, 32 per client, 2 MB per catalogue, 16 MB total; tokens live 120 s).
+    stop(structure(list(message = "Continuation capacity reached.", call = NULL),
+      class = c("ask_stats_capacity", "error", "condition")))
   }
   expires <- context$expires %||% (now + 120)
   if (expires <= now) stop("Continuation expired.", call. = FALSE)

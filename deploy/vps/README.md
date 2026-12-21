@@ -145,6 +145,10 @@ If either generation table is missing, updated PostgreSQL writers use transactio
 
 Before restoring an archive backup, stop the API and all writers. Restore the database, rotate **both** domains in one owner transaction using `advance_ask_stats_version()`, and restart the API before serving requests; this clears process-local catalogues and continuations. Keep the history table with backups; do not truncate it. A restore can lose history committed after the backup, so a token alone cannot guarantee non-reuse across that boundary. Apply the same stop, rotate and restart procedure after manual archive edits. Before rolling back to an older writer, stop the new API; do not run the cached API alongside an old writer.
 
+## Database transport security
+
+The shared platform PostgreSQL has `ssl = off`, so Stats connects with `sslmode=disable` over the private `netball_stats_db` network (no published port). To enable TLS, the platform must serve a certificate first; then set `NETBALL_STATS_DB_SSLMODE` and `NETBALL_STATS_TELEMETRY_DB_SSLMODE` to `verify-full`, mount the CA and set `NETBALL_STATS_DB_SSLROOTCERT` for the API and job services in `compose.yaml`. Do not switch the mode before the server supports it: the API cannot connect.
+
 ## Rules
 
 - PostgreSQL is private; Stats uses its own roles. The API role is read-only for archive tables.

@@ -2253,6 +2253,10 @@ function(req, res) {
         code = jsonlite::unbox("archive_changed"), retryable = jsonlite::unbox(TRUE)))
     }
     if (inherits(error, "ask_stats_budget")) return(json_error(res, 409L, "The query budget is exhausted. Please start again."))
+    if (inherits(error, "ask_stats_capacity")) {
+      api_log("WARN", "ask_stats_continuation_full")
+      return(json_error(res, 503L, "Ask the Stats is busy. Please try again in a minute."))
+    }
     api_log("ERROR", "ask_stats_request_failed", error_class = class(error)[[1]] %||% "unknown")
     json_error(res, 503L, "The statistics API is currently unavailable. Please try again shortly.")
   })

@@ -68,6 +68,9 @@ All notable changes to netballstats are documented in this file.
 - **API limits**: `/ask-the-stats` capped at 500 characters; `Retry-After` on 429; rate-limit env vars parsed safely; Caddy caps request bodies at 16 KB and sets `trusted_proxies_strict` and a 60 s upstream timeout (#87)
 - **Health probes**: `/health` and `/ready` reuse a passing result for 10 s; `/meta` backs off after a failed rebuild (#87)
 - **Archive refresh**: the rebuild runs in a `build_stage` schema and is published with a metadata-only swap, so API reads no longer wait on `ACCESS EXCLUSIVE` locks for the whole build. Existing table grants are carried over to the new tables (#89, #92)
+- **Empty filters**: `append_integer_in_filter()` treats `NULL` as "no filter" and an empty vector as "match nothing", so an empty season or ID list can no longer widen a query to every row
+- **Unknown URLs**: unknown paths return a styled 404 page with a 404 status instead of the home page with a 200 (Caddy `handle_errors`, new `404.html`)
+- **Ask the Stats capacity**: a full continuation store returns 503 and logs `ask_stats_continuation_full` instead of a generic failure
 - **Deploy rollback**: the receiver restores the previous source along with `stats.env` when a deploy rolls back (#87)
 
 - **International URL routing**: Removed double `/api/` prefix from all international page fetch calls (`buildUrl()` already prepends `/api`)
