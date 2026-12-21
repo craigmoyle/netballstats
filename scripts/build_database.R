@@ -622,8 +622,23 @@ publish_staged_tables <- function(conn, table_names = ARCHIVE_TABLES) {
   DBI::dbExecute(conn, "SET LOCAL lock_timeout = '60s'")
   for (table_name in table_names) {
     quoted <- DBI::dbQuoteIdentifier(conn, table_name)
+    # Tables moved between schemas keep the ACL they were created with, not the
+    # schema's default privileges, so carry the live table's grants (for example
+    # SELECT for the API role) over to its replacement.
+    grants <- DBI::dbGetQuery(conn, paste(
+      "SELECT acl.privilege_type, roles.rolname AS grantee",
+      "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace",
+      "CROSS JOIN LATERAL aclexplode(c.relacl) acl JOIN pg_roles roles ON roles.oid = acl.grantee",
+      "WHERE n.nspname = 'public' AND c.relname = $1 AND acl.grantee <> c.relowner"
+    ), params = list(table_name))
     DBI::dbExecute(conn, paste0("DROP TABLE IF EXISTS public.", quoted))
     DBI::dbExecute(conn, paste0("ALTER TABLE build_stage.", quoted, " SET SCHEMA public"))
+    for (row in seq_len(nrow(grants))) {
+      DBI::dbExecute(conn, paste0(
+        "GRANT ", grants$privilege_type[[row]], " ON public.", quoted, " TO ",
+        DBI::dbQuoteIdentifier(conn, grants$grantee[[row]])
+      ))
+    }
   }
   # Not CASCADE: a table missing from ARCHIVE_TABLES fails the build instead of vanishing.
   DBI::dbExecute(conn, "DROP SCHEMA build_stage")
