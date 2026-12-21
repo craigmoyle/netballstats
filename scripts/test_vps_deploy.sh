@@ -302,7 +302,8 @@ EOF
       assert_contains "$dir/commands.log" 'exec -T stats-api Rscript --vanilla' || return 1
       assert_contains "$dir/commands.log" '/ready' || return 1
       assert_contains "$dir/commands.log" 'scripts/check_international_scope.R --compare-image' || return 1
-      awk '/ stop stats-web / { stop=NR } / exec -T stats-api / { ready=NR } / up .* stats-web / { web=NR } END { exit !(stop && stop < ready && ready < web) }' "$dir/commands.log" || return 1
+      # Web keeps serving (and retrying API requests) during the API swap; it is recreated only after /ready.
+      awk '/ stop stats-web / { stop=NR } / exec -T stats-api / { ready=NR } / up .* stats-web / { web=NR } END { exit !(!stop && ready && ready < web) }' "$dir/commands.log" || return 1
       assert_not_contains "$state/events" rollback || return 1
       if [[ $scenario == masked-deploy ]]; then
         [[ -L $dir/systemd/netball-stats-international.timer && $(readlink "$dir/systemd/netball-stats-international.timer") == /dev/null ]] || return 1

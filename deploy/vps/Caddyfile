@@ -34,7 +34,9 @@ http://:8080 {
 			# continuations) correct, because a client always reaches the same worker.
 			reverse_proxy stats-api:8000 stats-api:8001 {
 				lb_policy client_ip_hash
-				lb_try_duration 3s
+				# Long enough to ride out an API restart during a deploy (about 10 s); the browser
+				# gives up at 30 s.
+				lb_try_duration 25s
 				lb_try_interval 250ms
 				fail_duration 10s
 				max_fails 1

@@ -46,7 +46,7 @@ The archive covers the ANZ Championship (2008-2016) and Super Netball (2017 onwa
 
 - Browsers may cache `/meta` for 30 minutes and the round recap and preview for 5, so new rounds can take that long to appear after a refresh. Errors are never cached.
 - Ask the Stats caches are tied to an archive generation token; a refresh invalidates them and in-flight follow-ups ask the user to start again.
-- A deploy restarts the services (not zero-downtime).
+- A deploy is near-zero-downtime: visitors may see a slower request for a few seconds while the API and then the web container are replaced; there is no blue/green routing.
 
 ## Guarantees
 
@@ -72,7 +72,7 @@ The archive covers the ANZ Championship (2008-2016) and Super Netball (2017 onwa
 
 ## Known product gaps
 
-- Zero-downtime deploys need release-aware routing in the shared edge.
+- None recorded.
 
 ## Design Context
 

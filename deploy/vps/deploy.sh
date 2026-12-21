@@ -275,8 +275,9 @@ scope_compatible_image "$RELEASE_API_IMAGE" || die 'built stats-api image has an
 scope_preflight || die 'international scope changed or became unavailable during build'
 
 MUTATION_STARTED=1
-# The old web container must not route to the new API before /ready succeeds.
-compose_with_images "$RELEASE_API_IMAGE" "$RELEASE_WEB_IMAGE" stop stats-web
+# Keep the old web container serving while the API is replaced: it retries API requests
+# (Caddy lb_try_duration) until the new API listens, so visitors see a slower request, not
+# an error. Web is replaced only after the new API reports /ready.
 compose_with_images "$RELEASE_API_IMAGE" "$RELEASE_WEB_IMAGE" \
   up -d --no-deps --force-recreate stats-api
 wait_healthy stats-api "$RELEASE_API_IMAGE" "$RELEASE_WEB_IMAGE" || die 'new stats-api release failed its health check'
