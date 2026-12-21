@@ -15,9 +15,9 @@ run_player_reference_tests <- function() {
 reference_path <- file.path(repo_root, "config", "player_reference.csv")
 raw_reference_rows <- utils::read.csv(reference_path, stringsAsFactors = FALSE, na.strings = "NA")
 reference_rows <- read_player_reference_csv(reference_path)
-invalid_reference_path <- file.path(repo_root, "config", ".player_reference_invalid_test.csv")
-duplicate_reference_path <- file.path(repo_root, "config", ".player_reference_duplicate_test.csv")
-template_reference_path <- file.path(repo_root, "config", ".player_reference_template_test.csv")
+invalid_reference_path <- tempfile("player_reference_invalid_", fileext = ".csv")
+duplicate_reference_path <- tempfile("player_reference_duplicate_", fileext = ".csv")
+template_reference_path <- tempfile("player_reference_template_", fileext = ".csv")
 writeLines(
   c(
     "player_id,date_of_birth,nationality,import_status,source_label,source_url,verified_at,notes",

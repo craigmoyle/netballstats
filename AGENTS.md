@@ -45,7 +45,7 @@ This file captures the repo-specific context, decisions, and operating guidance 
 - Keep validation and result caps strict. The current posture favours trustworthy, bounded queries over permissive behaviour.
 - Continue using parameterized SQL and explicit request validation across the API surface.
 - Avoid broad try/catch wrappers or silent fallbacks. Surface or log errors in the same explicit style already used in the repo.
-- The in-memory rate limiter does not aggregate across API processes. Use a centralized store before running multiple API workers.
+- The in-memory rate limiter and Ask the Stats continuations are per process. The API runs `NETBALL_STATS_API_WORKERS` workers in one container (`scripts/run_api_workers.sh`), and Caddy hashes each client IP to one worker (`lb_policy client_ip_hash`), so both stay correct. Keep the Caddyfile upstream list and the compose worker count in step (`scripts/test_api_workers_config.sh`). Use a centralized store before changing the routing to anything that is not sticky per client.
 
 ## Telemetry decisions
 

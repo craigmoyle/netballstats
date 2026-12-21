@@ -157,7 +157,7 @@ scope_compatible_image() {
 api_ready() {
   local api_image=$1 web_image=$2
   compose_with_images "$api_image" "$web_image" exec -T stats-api \
-    Rscript --vanilla -e "stopifnot(httr::status_code(httr::GET('http://127.0.0.1:8000/ready', httr::timeout(5))) == 200L)" >/dev/null 2>&1
+    Rscript --vanilla -e "for (port in 8000L + seq_len(as.integer(Sys.getenv('NETBALL_STATS_API_WORKERS', '1'))) - 1L) stopifnot(httr::status_code(httr::GET(paste0('http://127.0.0.1:', port, '/ready'), httr::timeout(5))) == 200L)" >/dev/null 2>&1
 }
 
 stop_services() {

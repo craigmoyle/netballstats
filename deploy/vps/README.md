@@ -70,7 +70,7 @@ The CI receiver keeps the previous source in a dated `/opt/netball/netballstats-
 
 ## Request path
 
-Client → edge (TLS, `netball-vps`) → `stats-web` (static files, headers, API proxy) → `stats-api`. `stats-web` trusts only the edge subnet (`172.30.50.0/24`) and forwards the real client IP to the API, which trusts only `stats-web` (`172.30.10.2`).
+Client → edge (TLS, `netball-vps`) → `stats-web` (static files, headers, API proxy) → `stats-api`. `stats-web` trusts only the edge subnet (`172.30.50.0/24`) and forwards the real client IP to the API, which trusts only `stats-web` (`172.30.10.2`). The `stats-api` container runs `NETBALL_STATS_API_WORKERS` single-threaded R workers on ports 8000 upward; `stats-web` hashes each client IP to one worker, so a slow request only stalls the clients on that worker. If a worker exits, the container exits and restarts as a whole.
 
 ## Jobs and timers
 

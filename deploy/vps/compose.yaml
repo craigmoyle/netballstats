@@ -12,6 +12,8 @@ services:
       NETBALL_STATS_REPO_ROOT: /app
       NETBALL_STATS_HOST: 0.0.0.0
       NETBALL_STATS_PORT: "8000"
+      # Workers listen on 8000..8000+N-1; keep the Caddyfile upstream list in step.
+      NETBALL_STATS_API_WORKERS: "2"
       NETBALL_STATS_ALLOWED_ORIGINS: https://${STATS_PRIMARY_DOMAIN:?Set STATS_PRIMARY_DOMAIN in the Stats env file}
       NETBALL_STATS_DB_BACKEND: postgres
       NETBALL_STATS_DB_HOST: db
@@ -29,16 +31,20 @@ services:
       NETBALL_STATS_TRUSTED_PROXY_IPS: 172.30.10.2
       NETBALL_STATS_REQUEST_TELEMETRY: "true"
     healthcheck:
-      test: ["CMD", "Rscript", "--no-restore", "--no-save", "-e", "stopifnot(httr::status_code(httr::GET('http://127.0.0.1:8000/health', httr::timeout(2))) == 200L)"]
+      test: ["CMD", "Rscript", "--no-restore", "--no-save", "-e", "for (port in 8000L + seq_len(as.integer(Sys.getenv('NETBALL_STATS_API_WORKERS', '1'))) - 1L) stopifnot(httr::status_code(httr::GET(paste0('http://127.0.0.1:', port, '/health'), httr::timeout(2))) == 200L)"]
       interval: 20s
       timeout: 5s
       retries: 5
       start_period: 30s
-    mem_limit: 768m
-    cpus: 1.0
+    # Each worker is a separate R process (~150 MB+ resident); size for all of them.
+    mem_limit: 1280m
+    cpus: 2.0
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /tmp
     logging: &bounded-logs
       driver: json-file
       options:

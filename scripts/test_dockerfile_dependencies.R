@@ -33,6 +33,14 @@ uses_lockfile_restore <- grepl("renv::restore\\(", docker_text)
 uses_tarball_install <- grepl("remotes::install_url\\(", docker_text)
 
 assert_true(
+  uses_lockfile_restore || grepl("packagemanager\\.posit\\.co/cran/__linux__/noble/[0-9]{4}-[0-9]{2}-[0-9]{2}\"", docker_text),
+  "Expected CRAN packages to come from a dated Posit Package Manager snapshot, not 'latest'."
+)
+assert_true(
+  !grepl("chown -R netballstats", docker_text),
+  "Expected /app to stay root-owned; the runtime user must not be able to modify application code."
+)
+assert_true(
   uses_lockfile_restore || uses_tarball_install,
   "Expected Dockerfile to install GitHub packages via renv::restore() or pinned archive tarballs."
 )
