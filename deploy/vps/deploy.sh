@@ -74,6 +74,21 @@ die() {
   exit 1
 }
 
+# Every release leaves a ~1.2 GB API image and the build cache grows with it; on 21 Dec the host went
+# from 78% to 94% disk in a day. After a healthy rollout keep the newest few release images (the
+# running one, its predecessor for rollback, and a spare) and drop the rest. Never fatal.
+prune_old_releases() {
+  local repo keep=${NETBALL_STATS_KEEP_RELEASES:-3} tag
+  [[ $keep =~ ^[1-9][0-9]*$ ]] || keep=3
+  for repo in netball-stats-api netball-stats-web; do
+    docker images "$repo" --format '{{.CreatedAt}}|{{.Tag}}' 2>/dev/null | grep -v '|vps$' | sort -r |
+      tail -n +$((keep + 1)) | cut -d'|' -f2 |
+      while read -r tag; do docker rmi "$repo:$tag" >/dev/null 2>&1 || true; done || true  # grep exits 1 on an empty list
+  done
+  docker image prune -f >/dev/null 2>&1 || true
+  docker builder prune -f --keep-storage 3GB >/dev/null 2>&1 || true
+}
+
 compose_with_images() {
   local api_image=$1 web_image=$2
   shift 2
@@ -316,6 +331,8 @@ systemctl daemon-reload
 UNITS_INSTALL_STARTED=0
 rm -rf "$UNIT_BACKUP"
 MUTATION_STARTED=0
+
+prune_old_releases
 
 echo "Stats release $RELEASE_ID is healthy."
 echo 'This rollout is not zero-downtime: the fixed service IPs require container recreation; the shared platform edge must support blue/green routing before that gap can close.'

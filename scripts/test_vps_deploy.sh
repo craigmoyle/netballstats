@@ -126,7 +126,12 @@ if [[ $1 == inspect ]]; then
   fi
   exit 2
 fi
-if [[ $1 == image && $2 == tag ]]; then
+if [[ $1 == image && ( $2 == tag || $2 == prune ) ]] || [[ $1 == builder && $2 == prune ]] || [[ $1 == rmi ]]; then
+  exit 0
+fi
+if [[ $1 == images ]]; then
+  # Two old releases beyond the three kept, and the :vps alias which must never be listed for removal.
+  printf '%s\n' '2026-12-21 05:00:00 +0000 UTC|new' '2026-12-20 05:00:00 +0000 UTC|prev' '2026-12-19 05:00:00 +0000 UTC|spare' '2026-12-18 05:00:00 +0000 UTC|oldest' '2026-12-21 05:00:01 +0000 UTC|vps'
   exit 0
 fi
 if [[ $1 == image && $2 == inspect ]]; then
@@ -247,6 +252,7 @@ EOF
       assert_contains "$dir/commands.log" 'exec -T stats-api Rscript --vanilla' || return 1
       assert_contains "$dir/commands.log" 'scripts/check_international_scope.R --compare-policy' || return 1
       assert_not_contains "$dir/commands.log" 'systemctl daemon-reload' || return 1
+      assert_not_contains "$dir/commands.log" 'docker image prune' || return 1  # a failed release keeps every image
       ;;
     failed-rollback|old-ready-fail)
       assert_contains "$state/events" rollback || return 1
@@ -299,6 +305,11 @@ EOF
       assert_contains "$state/events" release || return 1
       assert_contains "$dir/commands.log" 'docker image tag netball-stats-api:' || return 1
       assert_contains "$dir/commands.log" 'systemctl daemon-reload' || return 1
+      assert_contains "$dir/commands.log" 'docker image prune -f' || return 1
+      assert_contains "$dir/commands.log" 'docker rmi netball-stats-api:oldest' || return 1
+      assert_not_contains "$dir/commands.log" 'docker rmi netball-stats-api:vps' || return 1
+      assert_not_contains "$dir/commands.log" 'docker rmi netball-stats-api:new' || return 1
+      assert_contains "$dir/commands.log" 'docker builder prune -f --keep-storage 3GB' || return 1
       assert_contains "$dir/commands.log" 'exec -T stats-api Rscript --vanilla' || return 1
       assert_contains "$dir/commands.log" '/ready' || return 1
       assert_contains "$dir/commands.log" 'scripts/check_international_scope.R --compare-image' || return 1
