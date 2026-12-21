@@ -71,6 +71,7 @@ All notable changes to netballstats are documented in this file.
 - **Empty filters**: `append_integer_in_filter()` treats `NULL` as "no filter" and an empty vector as "match nothing", so an empty season or ID list can no longer widen a query to every row
 - **World Cup names**: the 184 Netball World Cup fixtures (2015, 2019, 2023) carry no competition name in Champion Data; a reviewed `config/international-source-competition-names.csv` now names them "Netball World Cup <year>" so they can be filtered by tournament
 - **Deploys**: the old web container keeps serving and retries API requests while the API is replaced (`lb_try_duration 25s`), and the shared edge retries the web swap, so a deploy no longer takes the site down for about a minute
+- **Disk**: `deploy.sh` removes release images beyond the newest three and trims the build cache after a healthy rollout; the host had reached 94% disk from 18 unpruned 1.2 GB releases
 - **Unknown URLs**: unknown paths return a styled 404 page with a 404 status instead of the home page with a 200 (Caddy `handle_errors`, new `404.html`)
 - **Ask the Stats capacity**: a full continuation store returns 503 and logs `ask_stats_continuation_full` instead of a generic failure
 - **Deploy rollback**: the receiver restores the previous source along with `stats.env` when a deploy rolls back (#87)
