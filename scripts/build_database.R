@@ -605,11 +605,41 @@ configure_postgres_api_user <- function(conn) {
   )
 }
 
+# Tables published to the API. Everything is built in the build_stage schema first.
+ARCHIVE_TABLES <- c(
+  "competitions", "matches", "teams", "players", "player_aliases",
+  "team_period_stats", "player_period_stats", "player_match_stats", "player_match_positions",
+  "team_match_stats", "home_venue_impact_rows", "home_venue_breakdown_rows",
+  "score_flow_events", "match_period_durations", "match_lead_state",
+  "player_reference", "player_season_demographics", "league_composition_summary",
+  "league_composition_debut_bands", "match_scoreflow_summary", "player_match_participation", "metadata"
+)
+
+# Replace the live tables with the staged ones. The swap is metadata-only, so API
+# reads wait for milliseconds instead of the whole rebuild (DROP/CREATE in public
+# held ACCESS EXCLUSIVE locks until commit). Runs inside the build transaction.
+publish_staged_tables <- function(conn, table_names = ARCHIVE_TABLES) {
+  DBI::dbExecute(conn, "SET LOCAL lock_timeout = '60s'")
+  for (table_name in table_names) {
+    quoted <- DBI::dbQuoteIdentifier(conn, table_name)
+    DBI::dbExecute(conn, paste0("DROP TABLE IF EXISTS public.", quoted))
+    DBI::dbExecute(conn, paste0("ALTER TABLE build_stage.", quoted, " SET SCHEMA public"))
+  }
+  # Not CASCADE: a table missing from ARCHIVE_TABLES fails the build instead of vanishing.
+  DBI::dbExecute(conn, "DROP SCHEMA build_stage")
+  DBI::dbExecute(conn, "SET LOCAL search_path TO public")
+}
+
 write_database <- function(tables, build_mode) {
   conn <- open_database_connection()
   on.exit(DBI::dbDisconnect(conn), add = TRUE)
 
   DBI::dbWithTransaction(conn, {
+    # Build off to the side. With search_path = build_stage only, every unqualified
+    # CREATE/DROP/INSERT below touches staged tables and never the live ones.
+    DBI::dbExecute(conn, "DROP SCHEMA IF EXISTS build_stage CASCADE")
+    DBI::dbExecute(conn, "CREATE SCHEMA build_stage")
+    DBI::dbExecute(conn, "SET LOCAL search_path TO build_stage")
     DBI::dbWriteTable(conn, "competitions", tables$competitions, overwrite = TRUE)
     DBI::dbWriteTable(conn, "matches", tables$matches, overwrite = TRUE)
     DBI::dbWriteTable(conn, "teams", tables$teams, overwrite = TRUE)
@@ -1099,9 +1129,9 @@ write_database <- function(tables, build_mode) {
     DBI::dbExecute(conn, "CREATE INDEX idx_player_aliases_search_name ON player_aliases(alias_search_name, player_id)")
     # pg_trgm GIN indexes for LIKE '%foo%' player search queries — converts full-table scans to
     # sub-millisecond GIN lookups. pg_trgm is installed on the PostgreSQL server.
-    DBI::dbExecute(conn, "CREATE EXTENSION IF NOT EXISTS pg_trgm")
-    DBI::dbExecute(conn, "CREATE INDEX idx_players_search_trgm ON players USING gin(search_name gin_trgm_ops)")
-    DBI::dbExecute(conn, "CREATE INDEX idx_player_aliases_search_trgm ON player_aliases USING gin(alias_search_name gin_trgm_ops)")
+    DBI::dbExecute(conn, "CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public")
+    DBI::dbExecute(conn, "CREATE INDEX idx_players_search_trgm ON players USING gin(search_name public.gin_trgm_ops)")
+    DBI::dbExecute(conn, "CREATE INDEX idx_player_aliases_search_trgm ON player_aliases USING gin(alias_search_name public.gin_trgm_ops)")
 
     # Pre-aggregate period-level stats to match level.  Reduces per-stat row
     # count by ~4x and allows /query and /game-high endpoints to use simple JOINs
@@ -1452,19 +1482,14 @@ write_database <- function(tables, build_mode) {
       "  )"
     ))
 
-    advance_ask_stats_version(conn, "domestic")
-    configure_postgres_api_user(conn)
-
-    # Analyse only our tables (system catalogs require superuser; skip them).
-    for (tbl in c("competitions", "matches", "teams", "players", "player_aliases",
-                  "team_period_stats", "player_period_stats", "player_match_stats", "player_match_positions",
-                  "team_match_stats", "home_venue_impact_rows", "home_venue_breakdown_rows",
-                  "score_flow_events", "match_period_durations", "match_lead_state",
-                  "player_reference", "player_season_demographics", "league_composition_summary",
-                  "league_composition_debut_bands",
-                  "match_scoreflow_summary", "player_match_participation", "metadata")) {
+    # Analyse the staged tables so the planner has statistics the moment they go live.
+    for (tbl in ARCHIVE_TABLES) {
       DBI::dbExecute(conn, paste0("ANALYZE ", DBI::dbQuoteIdentifier(conn, tbl)))
     }
+
+    publish_staged_tables(conn)
+    advance_ask_stats_version(conn, "domestic")
+    configure_postgres_api_user(conn)
   })
 }
 
