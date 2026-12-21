@@ -59,6 +59,17 @@ All notable changes to netballstats are documented in this file.
 
 ### Fixed
 
+#### Reliability and hardening (21 Dec 2026)
+- **Database reconnect**: `get_db_conn()` probes the shared connection, so the API recovers after a Postgres restart instead of returning 503 until restarted (`dbIsValid()` does not detect a dead server) (#87)
+- **Cache headers**: one `Cache-Control` value per response (plumber's `setHeader` appends); errors are `no-store`; Caddy no longer overwrites the API's value (#87, #88)
+- **Error classification**: connection-level database errors return 503 and reset the connection; malformed JSON bodies return 400 instead of 500 (#87)
+- **International player search**: input is normalised like the domestic search, so full names and mixed case match (#87)
+- **Telemetry**: server-side `uri` sanitising (no query string, fragment or player id), nested property values ignored, 3 s connect and statement timeouts, empty properties stored as `{}`; cross-site POSTs to `/telemetry` and `/feedback` return 403 (#87)
+- **API limits**: `/ask-the-stats` capped at 500 characters; `Retry-After` on 429; rate-limit env vars parsed safely; Caddy caps request bodies at 16 KB and sets `trusted_proxies_strict` and a 60 s upstream timeout (#87)
+- **Health probes**: `/health` and `/ready` reuse a passing result for 10 s; `/meta` backs off after a failed rebuild (#87)
+- **Archive refresh**: the rebuild runs in a `build_stage` schema and is published with a metadata-only swap, so API reads no longer wait on `ACCESS EXCLUSIVE` locks for the whole build. Existing table grants are carried over to the new tables (#89, #92)
+- **Deploy rollback**: the receiver restores the previous source along with `stats.env` when a deploy rolls back (#87)
+
 - **International URL routing**: Removed double `/api/` prefix from all international page fetch calls (`buildUrl()` already prepends `/api`)
 - **International match ordering**: Fixed reversed sort order; matches now display newest first
 - **International match scores**: Fixed status check (`"complete"` not `"completed"`) so scores render correctly
@@ -78,6 +89,8 @@ All notable changes to netballstats are documented in this file.
 
 ### Performance
 
+- **API workers**: `stats-api` runs `NETBALL_STATS_API_WORKERS` (2) single-threaded R workers in one container; Caddy hashes each client IP to one worker so per-process rate limits and Ask the Stats continuations stay correct (#91)
+- **Image**: R packages come from a dated Posit Package Manager snapshot matching `renv.lock`; `/app` is root-owned and the API runs with a read-only root filesystem, no capabilities and no egress network (#87, #90, #91)
 - **Efficient Query Building**: Builder functions execute 1-2 optimized queries per request
 - **Table Index Usage**: Queries leverage indexed columns (`local_start_time`, `squad_id`, `season`)
 - **Caching Ready**: Architecture supports adding response caching without changes
