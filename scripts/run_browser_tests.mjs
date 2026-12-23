@@ -14,8 +14,8 @@ const allScripts = [
   "scripts/test_mobile_navigation_browser.mjs",
 ];
 
-// CI runs one shard per job. Groups are balanced by observed duration (editorial ~160 s, journeys
-// ~130 s, mobile ~90 s, everything else under 35 s); every script must be listed exactly once so a
+// CI runs one shard per job. Groups are balanced by observed duration (editorial ~110 s, journeys
+// ~105 s, mobile ~75 s, everything else under 30 s); every script must be listed exactly once so a
 // new test cannot be silently skipped. With no shard set (local runs) everything runs.
 const shards = {
   1: ["scripts/test_editorial_refresh_browser.mjs", "scripts/test_player_directory_browser.mjs", "scripts/test_stat_discovery.mjs"],

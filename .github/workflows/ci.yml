@@ -384,7 +384,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        # 1-3 are slices of the Playwright scripts (see scripts/run_browser_tests.mjs); ask runs the
+        # Ask the Stats browser corpus (~2 min) on its own so it does not stretch a slice.
+        shard: [1, 2, 3, ask]
     timeout-minutes: 45
     services:
       postgres:
@@ -449,7 +451,7 @@ jobs:
           exit 1
       - name: Load isolated Ask the Stats corpus database
         id: corpus_fixture
-        if: ${{ matrix.shard == 3 }}
+        if: ${{ matrix.shard == 'ask' }}
         run: |
           docker run --rm --network host \
             -e PGHOST=127.0.0.1 -e PGPORT=5432 \
@@ -461,7 +463,7 @@ jobs:
               psql -X -v ON_ERROR_STOP=1 -d ask_stats_corpus -f /base.sql -f /overlay.sql
             '
       - name: Start isolated Ask the Stats API
-        if: ${{ matrix.shard == 3 }}
+        if: ${{ matrix.shard == 'ask' }}
         run: |
           docker run --detach --name netballstats-ci-corpus-api --network host \
             -e NETBALL_STATS_DATABASE_URL='postgresql://netballstats_ci:netballstats_ci@127.0.0.1:5432/ask_stats_corpus?sslmode=disable' \
@@ -484,19 +486,11 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Run browser journeys and Ask the Stats browser corpus
         run: |
-          set +e
-          NETBALL_STATS_BROWSER_SHARD=${{ matrix.shard }} NETBALL_STATS_BROWSER_WORKERS=2 NETBALL_STATS_API_BASE_URL=http://127.0.0.1:8000 npm run test:browser > /tmp/browser-journeys.log 2>&1 &
-          browser_pid=$!
-          status=0
-          if [[ "${{ matrix.shard }}" == 3 ]]; then
-            NETBALL_STATS_API_BASE_URL=http://127.0.0.1:18089 node scripts/test_ask_stats_v1_browser.mjs > /tmp/ask-browser.log 2>&1 &
-            ask_pid=$!
+          if [[ "${{ matrix.shard }}" == ask ]]; then
+            NETBALL_STATS_API_BASE_URL=http://127.0.0.1:18089 node scripts/test_ask_stats_v1_browser.mjs
+          else
+            NETBALL_STATS_BROWSER_SHARD=${{ matrix.shard }} NETBALL_STATS_BROWSER_WORKERS=2 NETBALL_STATS_API_BASE_URL=http://127.0.0.1:8000 npm run test:browser
           fi
-          wait "$browser_pid" || status=1
-          [[ -z ${ask_pid:-} ]] || wait "$ask_pid" || status=1
-          cat /tmp/browser-journeys.log
-          [[ ! -f /tmp/ask-browser.log ]] || cat /tmp/ask-browser.log
-          exit "$status"
 
       - name: Show API logs on failure
         if: failure()
