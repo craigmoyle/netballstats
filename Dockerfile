@@ -21,7 +21,8 @@ COPY . /app
 # Runtime stage — install packages and app
 FROM rocker/r-ver:4.5.2@sha256:fd4ccdd3a4a6f7ef805e2daeee2a0fe3bf126bc231f36351223baecf5a595a4c
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# upgrade: the pinned base can lag Ubuntu's security fixes.
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     libcurl4-openssl-dev \
     libpq-dev \
     libssl-dev \
