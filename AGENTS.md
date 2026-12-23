@@ -65,6 +65,7 @@ Do not add harness-specific instruction files (for example `.github/copilot-inst
 
 - `npm run build`, then `npm run verify` (frontend and static checks) before review.
 - API behaviour changes: run `Rscript scripts/test_api_regression.R` against a local API (setup in `docs/api-regression-fixture.md`). R tests run in CI inside the API image with `/app` read-only, so tests must write to temp dirs.
+- CI runs `frontend`, `r-tests`, `api-contract` and four `browser-tests` shards in parallel; `postgres-contract-and-browser` (the required check) only reports their results. A new Playwright script must be added to a shard in `scripts/run_browser_tests.mjs` (it throws if one is missing); the Ask the Stats browser corpus has its own `ask` shard. Ask PostgreSQL suites run side by side on copies of the fixture database, so a new one needs its own database name there.
 - Deploy/infra changes: `scripts/test_vps_deploy.sh`, `scripts/test_github_deploy_receiver.sh`, `scripts/test_api_workers_config.sh`, `docker compose ... config -q` and `caddy validate`.
 - Releases: run **Deploy Stats Production** from `main` (`check`, then `deploy`). Details and rollback in `deploy/vps/README.md`. Update `CHANGELOG.md` and `changelog/index.html` for user-visible changes.
 
