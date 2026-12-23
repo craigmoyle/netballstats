@@ -19,7 +19,7 @@ An editorial netball archive at `https://statsball.net`, the only public site. N
 | Home court advantage | `/home-court-advantage/` | Venue and home-side effects |
 | League composition | `/league-composition/` | Age, experience, debut and import share by season |
 | nWAR | `/nwar/` | Wins-above-replacement leaderboard |
-| International archive | `/international/` | Matches, leaders, players, compare and Ask the Stats for senior women's national teams |
+| International archive | `/international/` | Matches, leaders, players, compare and Ask the Stats for senior women's national teams, filterable by competition (including Netball World Cup 2015, 2019 and 2023) |
 | Ideas desk | `/ideas/` | Feature suggestions and data questions |
 | Changelog | `/changelog/` | Short release ledger |
 
@@ -32,7 +32,7 @@ The archive covers the ANZ Championship (2008-2016) and Super Netball (2017 onwa
 - **Percentages need a verified aggregation.** The API refuses percentage stats rather than averaging averages.
 - **All-time rank** uses standard competition ranking (`COUNT(*) + 1`) across all seasons and reads as "34th highest all-time" or "2nd lowest all-time".
 - **Round recap** shows 12 spotlights: 6 player stats (points, goal assists, feeds, gain, deflections, intercepts) and 6 team stats (points, gain, deflections, intercepts, penalties, general-play turnovers; the last two lowest-is-best).
-- **International scope.** Only senior women's national teams. A fixture is eligible only when both sides map to the curated national-side list and the nations differ. School, club, age-grade, A, men's and invitational sides are retained in the raw data but never public. Fixture visibility is not statistics verification: appearance and stat queries still require positive minutes and trusted provenance. Match `129690101` (the 2025 series decider) is excluded from Test results.
+- **International scope.** Only senior women's national teams. A fixture is eligible only when both sides map to the curated national-side list and the nations differ. School, club, age-grade, A, men's and invitational sides are retained in the raw data but never public. Fixture visibility is not statistics verification: appearance and stat queries still require positive minutes and trusted provenance. Match `129690101` (the 2025 series decider) is excluded from Test results. **Competition names** come from Champion Data. Where the source leaves one blank (the three Netball World Cups), a reviewed, source-keyed mapping in `config/international-source-competition-names.csv` supplies "Netball World Cup <year>"; a name from the source always wins, and an unmapped source stays unnamed. Never infer a name from season, team or date.
 - **Netball terms.** "First centre pass" not "tip-off"; "quarter" is correct; "rebound" appears in Champion Data stats and is valid. Say "points" for match scoring.
 - **Ask the Stats** never invents a result. It answers from returned data, uses at most three read-only SQL statements per request (including follow-ups), and reports "past N years" as the latest N seasons with the seasons shown. Question text is never sent to an external model, telemetry, normal logs or storage.
 
@@ -43,6 +43,8 @@ The archive covers the ANZ Championship (2008-2016) and Super Netball (2017 onwa
 | Domestic archive rebuild | Sat 11:00, Sun 08:00, Tue 09:00 | Built in a staging schema and swapped in; readers are not blocked |
 | International refresh | Tue 11:00, Fri 11:00 | Separate `international_*` tables |
 | Weekly usage report | Mon 08:00 Sydney | Root-only Markdown on the VPS |
+| Database backup | Daily 02:30 UTC (platform, `netball-vps`) | Encrypted on the VPS, uploaded to a private Backblaze B2 bucket; expires after 35 days through a bucket lifecycle rule |
+| Image security scan | Weekly and on changes to the images | Fails on fixable HIGH/CRITICAL findings; base images are pinned by digest and OS packages upgraded at build |
 
 - Browsers may cache `/meta` for 30 minutes and the round recap and preview for 5, so new rounds can take that long to appear after a refresh. Errors are never cached.
 - Ask the Stats caches are tied to an archive generation token; a refresh invalidates them and in-flight follow-ups ask the user to start again.
@@ -54,6 +56,9 @@ The archive covers the ANZ Championship (2008-2016) and Super Netball (2017 onwa
 - **Bounded.** Validation and result caps are strict; queries are parameterized; requests are size-limited and rate-limited per client.
 - **Available during refresh.** A refresh must not make the API return errors; one slow request must not stall every visitor.
 - **Accessible.** WCAG AA contrast, strong keyboard support and respectful reduced motion are part of quality, not polish.
+- **Honest errors.** Unknown URLs return a styled 404 (never the home page); malformed requests get a 400 and oversized ones a 413, not a server error; database failures return 503 and the API reconnects on its own. Only successful responses are cacheable; errors are `no-store`.
+- **Recoverable.** The database is backed up nightly, encrypted before it leaves the VPS (Backblaze sees only ciphertext). The upload key can write but not read or delete, so a compromised VPS cannot erase its backups. A restore needs the encryption key and a separate read-only key, both kept in the password manager, not on the VPS.
+- **Guarded supply chain.** Deploys accept only an allowlisted set of settings from CI, run from a verified `main` commit, and roll back on failure; release images are scanned weekly and old ones pruned after a healthy deploy.
 
 ## Privacy and telemetry
 
@@ -72,7 +77,12 @@ The archive covers the ANZ Championship (2008-2016) and Super Netball (2017 onwa
 
 ## Known product gaps
 
-- None recorded.
+- **No alerting on a failed backup.** A failed nightly backup is silent until someone looks at the bucket.
+- **Restore not rehearsed with the read-only key.** The backup was decrypted and verified end to end on 21 Dec using the upload key; the separate read-only restore key has not been exercised.
+- **PostgreSQL 16 until December 2027.** Supported to about November 2028; the upgrade to 18 is planned and tracked in `netball-vps` issue 13 after a clean rehearsal (identical API responses on 18 and 19).
+- **No TLS on database connections.** They stay on the private Docker network; the platform database has SSL off.
+- **Caddy findings accepted to 2027-02-01.** Listed with expiry in `.trivyignore.yaml`; revisit when a fixed Caddy image is available.
+- **Deploys are not blue/green.** A slower request for a few seconds at most, by design.
 
 ## Design Context
 
