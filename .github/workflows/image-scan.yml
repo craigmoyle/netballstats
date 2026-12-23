@@ -10,6 +10,7 @@ on:
     paths:
       - .github/workflows/image-scan.yml
       - .trivyignore.yaml
+      - .trivy-ignore.rego
       - Dockerfile
       - deploy/vps/Dockerfile.web
 
@@ -41,4 +42,4 @@ jobs:
           echo 'c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  trivy_0.77.0_Linux-64bit.tar.gz' | sha256sum -c -
           sudo tar xzf trivy_0.77.0_Linux-64bit.tar.gz -C /usr/local/bin trivy
       - name: Fail on fixable HIGH or CRITICAL CVEs
-        run: trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --ignorefile .trivyignore.yaml ${{ matrix.skip }} scan-target
+        run: trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --ignorefile .trivyignore.yaml --ignore-policy .trivy-ignore.rego ${{ matrix.skip }} scan-target
