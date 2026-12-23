@@ -1,4 +1,4 @@
-FROM rocker/r-ver:4.5.2 AS build
+FROM rocker/r-ver:4.5.2@sha256:fd4ccdd3a4a6f7ef805e2daeee2a0fe3bf126bc231f36351223baecf5a595a4c AS build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
@@ -19,7 +19,7 @@ WORKDIR /app
 COPY . /app
 
 # Runtime stage — install packages and app
-FROM rocker/r-ver:4.5.2
+FROM rocker/r-ver:4.5.2@sha256:fd4ccdd3a4a6f7ef805e2daeee2a0fe3bf126bc231f36351223baecf5a595a4c
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libcurl4-openssl-dev \
