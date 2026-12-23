@@ -33,7 +33,7 @@ This is an operator-controlled maintenance window, not an automatic deployment. 
    sudo sha256sum /usr/local/sbin/netball-stats-github-deploy-receiver "$REVIEWED_SOURCE/deploy/vps/github-deploy-receiver.sh"
    ```
 
-   Verify matching hashes, root ownership, no symlinks or deploy-user/group/other write access (including ACLs) on these paths. Configure the key's `restrict,command="sudo -n /usr/local/sbin/netball-stats-github-deploy-receiver"` authorized-key entry. For a dedicated account named `stats-deploy`, an example sudoers rule is:
+   Verify matching hashes, root ownership, no symlinks or deploy-user/group/other write access (including ACLs) on these paths. Configure the key's `restrict,command="/usr/bin/sudo -n -- /usr/local/sbin/netball-stats-github-deploy-receiver"` authorized-key entry. For a dedicated account named `stats-deploy`, an example sudoers rule is:
 
    ```sudoers
    Defaults:stats-deploy env_reset
