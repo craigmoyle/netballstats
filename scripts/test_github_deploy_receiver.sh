@@ -93,7 +93,7 @@ cat > "$TMP/remote/deploy/vps/deploy.sh" <<EOF
 #!/bin/bash
 set -eu
 if [[ \$1 == check ]]; then env_file=\$NETBALL_STATS_ENV_FILE; else env_file='$TMP/opt/netball/stats.env'; fi
-[[ \$(<"\$env_file") == 'PASSWORD=$SECRET' ]]
+[[ \$(<"\$env_file") == 'POSTGRES_ADMIN_PASSWORD=$SECRET' ]]
 env_mode=\$(stat -c '%a' "\$env_file" 2>/dev/null || stat -f '%Lp' "\$env_file")
 [[ \$env_mode == 600 ]]
 [[ \$NETBALL_STATS_DEPLOY_COMMIT =~ ^[0-9a-f]{40}\$ ]]
@@ -115,7 +115,7 @@ COMMIT=$("$REAL_GIT" -C "$TMP/remote" rev-parse HEAD)
 
 printf 'check\n' > "$TMP/bundle/deploy-mode"
 printf '%s\n' "$COMMIT" > "$TMP/bundle/commit"
-printf 'PASSWORD=%s\n' "$SECRET" > "$TMP/bundle/stats.env"
+printf 'POSTGRES_ADMIN_PASSWORD=%s\n' "$SECRET" > "$TMP/bundle/stats.env"
 printf '#!/bin/bash\necho forged >> %s\n' "$LOG" > "$TMP/bundle/source/deploy/vps/deploy.sh"
 printf 'forged\n' > "$TMP/bundle/source/marker"
 make_bundle() { tar -cz -C "$TMP/bundle" . > "$TMP/input.tar.gz"; }
@@ -188,6 +188,15 @@ printf 'check\n' > "$TMP/bundle/deploy-mode"
 printf 'not-a-commit\n' > "$TMP/bundle/commit"
 make_bundle; reject 'invalid commit'
 printf '%s\n' "$COMMIT" > "$TMP/bundle/commit"
+
+# Only the Stats settings, once each, with nothing Compose or a shell would expand.
+for bad in 'COMPOSE_PROJECT_NAME=other' 'DOCKER_HOST=tcp://example' 'STATS_API_DB_PASSWORD="quoted"' \
+  'STATS_API_DB_PASSWORD=$HOME' 'STATS_API_DB_PASSWORD=a b' $'STATS_PRIMARY_DOMAIN=a\nSTATS_PRIMARY_DOMAIN=b' 'STATS_PRIMARY_DOMAIN'; do
+  printf '%s\n' "$bad" > "$TMP/bundle/stats.env"
+  make_bundle; reject "stats.env: $bad"
+  grep -q 'stats.env has' "$TMP/output"
+done
+printf 'POSTGRES_ADMIN_PASSWORD=%s\n' "$SECRET" > "$TMP/bundle/stats.env"
 
 # Reject traversal, absolute paths, duplicate control files, symlinks and hardlinks anywhere in the bundle.
 for bad in traversal absolute symlink hardlink duplicate env-symlink; do
@@ -289,7 +298,7 @@ grep -Fxq 'checked archived scope' "$LOG"
 [[ -f $TMP/opt/netball/netballstats/previous && ! -e $TMP/opt/netball/stats.env ]]
 
 # Both waiters must remain outside verification/preflight until the first exits.
-printf 'PASSWORD=%s\n' "$SECRET" > "$TMP/operator.env"
+printf 'POSTGRES_ADMIN_PASSWORD=%s\n' "$SECRET" > "$TMP/operator.env"
 chmod 600 "$TMP/operator.env"
 operator_check() {
   PATH="$TMP/bin:$PATH" NETBALL_STATS_ENV_FILE="$TMP/operator.env" \
@@ -350,7 +359,7 @@ grep -q 'international scope preflight failed' "$TMP/output"
 printf '%s\n' "$COMMIT" > "$TMP/bundle/commit"
 
 # Successful deployment archives the previous source and installs a private env file.
-printf 'PASSWORD=old-secret\n' > "$TMP/opt/netball/stats.env"
+printf 'POSTGRES_ADMIN_PASSWORD=old-secret\n' > "$TMP/opt/netball/stats.env"
 chmod 600 "$TMP/opt/netball/stats.env"
 printf 'deploy\n' > "$TMP/bundle/deploy-mode"
 make_bundle
@@ -360,7 +369,7 @@ grep -Fxq "trusted deploy $COMMIT" "$LOG"
 [[ -f $TMP/opt/netball/netballstats-pre-${COMMIT:0:7}/previous ]]
 [[ $(<"$TMP/opt/netball/netballstats/marker") == trusted ]]
 [[ $(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$TMP/opt/netball/stats.env") == 0o600 ]]
-[[ $(<"$TMP/opt/netball/netballstats-pre-${COMMIT:0:7}/stats.env.previous") == 'PASSWORD=old-secret' ]]
+[[ $(<"$TMP/opt/netball/netballstats-pre-${COMMIT:0:7}/stats.env.previous") == 'POSTGRES_ADMIN_PASSWORD=old-secret' ]]
 [[ $(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$TMP/opt/netball/netballstats-pre-${COMMIT:0:7}/stats.env.previous") == 0o600 ]]
 ! grep -Fq "$SECRET" "$TMP/output" "$LOG"
 
