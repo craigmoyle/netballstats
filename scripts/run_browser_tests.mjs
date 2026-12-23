@@ -31,6 +31,7 @@ function stopRunning() {
 function launch() {
   if (failed || next >= scripts.length) return;
   const script = scripts[next++];
+  const startedAt = Date.now();
   const child = spawn(process.execPath, [script], { cwd: process.cwd(), env: process.env, stdio: ["ignore", "pipe", "pipe"] });
   running.add(child);
   let output = "";
@@ -46,6 +47,8 @@ function launch() {
   child.on("close", (code, signal) => {
     running.delete(child);
     if (output) process.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
+    // Durations make the slowest scripts visible, so CI can be balanced instead of guessed at.
+    console.log(`Browser test ${code === 0 ? "passed" : "finished"}: ${script} (${((Date.now() - startedAt) / 1000).toFixed(1)}s)`);
     if (code !== 0) {
       failed = true;
       console.error(`Browser test failed: ${script}${signal ? ` (${signal})` : ""}`);

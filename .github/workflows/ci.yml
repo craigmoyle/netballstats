@@ -44,7 +44,7 @@ jobs:
           docker build -f deploy/vps/Dockerfile.web -t netball-stats-web:ci .
           docker run --rm --entrypoint caddy netball-stats-web:ci validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
-  postgres-contract-and-browser:
+  api-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
@@ -67,15 +67,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
-          cache: npm
-      # actions/cache v6.1.0
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
-      - run: npm ci
-      - run: npm run build
-
       - name: Load bounded PostgreSQL fixture
         run: |
           docker run --rm --network host \
@@ -84,11 +75,19 @@ jobs:
             postgres:16-alpine \
             psql -v ON_ERROR_STOP=1 \
               -h 127.0.0.1 -U netballstats_ci -d netballstats -f /fixture.sql
-
+      # docker/setup-buildx-action v4.4.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      # docker/build-push-action v7.4.0. The R package layer only changes with the Dockerfile, so the
+      # GitHub Actions cache turns most of the ~40 s build into a few seconds.
       - name: Build API image
         id: api_image
-        run: docker build --tag netballstats-api:ci .
-
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          load: true
+          tags: netballstats-api:ci
+          cache-from: type=gha,scope=api-image
+          cache-to: type=gha,mode=max,scope=api-image
       - name: Run Ask the Stats generation foundation suite
         run: |
           docker run --rm --network host \
@@ -96,7 +95,6 @@ jobs:
             -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
             -e ASK_STATS_VERSIONS_USE_SERVICE=1 -e ASK_STATS_VERSIONS_REQUIRE_FULL=1 \
             netballstats-api:ci Rscript scripts/test_ask_stats_versions.R
-
       - name: Run Ask the Stats PostgreSQL runtime regression suite
         run: |
           docker run --rm --network host \
@@ -124,7 +122,6 @@ jobs:
             -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
             -e ASK_STATS_TEST_PGDATABASE=netballstats \
             netballstats-api:ci Rscript scripts/test_international_scope_postgres.R
-
       - name: Run database-free R correctness suites
         run: |
           docker run --rm netballstats-api:ci sh -ec '
@@ -158,7 +155,6 @@ jobs:
             Rscript scripts/benchmark_ask_stats_catalog.R --self-test || failed=1
             exit "$failed"
           '
-
       - name: Start API against disposable PostgreSQL
         run: |
           docker run --detach --name netballstats-ci-api --network host \
@@ -174,12 +170,10 @@ jobs:
           done
           docker logs netballstats-ci-api
           exit 1
-
       - name: Run PostgreSQL API contract checks
         env:
           NETBALL_STATS_API_BASE_URL: http://127.0.0.1:8000
         run: npm run test:api
-
       - name: Load isolated Ask the Stats corpus database
         id: corpus_fixture
         run: |
@@ -192,7 +186,6 @@ jobs:
               psql -X -v ON_ERROR_STOP=1 -d netballstats -c "CREATE DATABASE ask_stats_corpus"
               psql -X -v ON_ERROR_STOP=1 -d ask_stats_corpus -f /base.sql -f /overlay.sql
             '
-
       - name: Start isolated Ask the Stats API
         run: |
           docker run --detach --name netballstats-ci-corpus-api --network host \
@@ -212,31 +205,12 @@ jobs:
           done
           docker logs netballstats-ci-corpus-api
           exit 1
-
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
-
-      - name: Run browser journeys and Ask the Stats browser corpus
-        run: |
-          set +e
-          NETBALL_STATS_BROWSER_WORKERS=2 NETBALL_STATS_API_BASE_URL=http://127.0.0.1:8000 npm run test:browser > /tmp/browser-journeys.log 2>&1 &
-          browser_pid=$!
-          NETBALL_STATS_API_BASE_URL=http://127.0.0.1:18089 node scripts/test_ask_stats_v1_browser.mjs > /tmp/ask-browser.log 2>&1 &
-          ask_pid=$!
-          status=0
-          wait "$browser_pid" || status=1
-          wait "$ask_pid" || status=1
-          cat /tmp/browser-journeys.log
-          cat /tmp/ask-browser.log
-          exit "$status"
-
       - name: Run 48-case Ask the Stats live corpus
         env:
           NETBALL_STATS_API_BASE_URL: http://127.0.0.1:18089
         run: |
           npm run test:ask-corpus
           node scripts/test_query_examples.mjs --base-url="$NETBALL_STATS_API_BASE_URL"
-
       - name: Trace all six Ask the Stats corpus handoffs
         if: ${{ !cancelled() && steps.corpus_fixture.outcome == 'success' }}
         run: |
@@ -245,7 +219,6 @@ jobs:
             -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
             -e ASK_STATS_TEST_PGDATABASE=ask_stats_corpus \
             netballstats-api:ci Rscript scripts/test_ask_stats_handoff_corpus.R
-
       - name: Run additional Ask the Stats PostgreSQL tests
         if: ${{ !cancelled() && steps.corpus_fixture.outcome == 'success' }}
         run: |
@@ -261,7 +234,6 @@ jobs:
               done
               exit "$failed"
             '
-
       - name: Load isolated API regression database
         id: regression_fixture
         if: ${{ !cancelled() && steps.api_image.outcome == 'success' }}
@@ -275,7 +247,6 @@ jobs:
               psql -X -v ON_ERROR_STOP=1 -d netballstats -c "CREATE DATABASE api_regression"
               psql -X -v ON_ERROR_STOP=1 -d api_regression -f /base.sql -f /overlay.sql
             '
-
       - name: Start isolated API regression instance
         id: regression_api
         if: ${{ !cancelled() && steps.regression_fixture.outcome == 'success' }}
@@ -299,7 +270,6 @@ jobs:
           done
           docker logs netballstats-ci-regression-api
           exit 1
-
       - name: Run full API regression suite
         if: ${{ !cancelled() && steps.regression_api.outcome == 'success' }}
         run: |
@@ -322,14 +292,12 @@ jobs:
             'All API regression checks passed.'; do
             grep -F "$marker" "$output" >/dev/null || { echo "Missing regression check: $marker" >&2; exit 1; }
           done
-
       - name: Show API logs on failure
         if: failure()
         run: |
           docker logs netballstats-ci-api 2>/dev/null || true
           docker logs netballstats-ci-corpus-api 2>/dev/null || true
           docker logs netballstats-ci-regression-api 2>/dev/null || true
-
       - name: Clean up isolated API regression resources
         if: always()
         run: |
@@ -345,7 +313,6 @@ jobs:
             postgres:16-alpine \
             psql -X -v ON_ERROR_STOP=1 -d netballstats -c 'DROP DATABASE IF EXISTS api_regression WITH (FORCE)' || failed=1
           exit "$failed"
-
       - name: Clean up isolated Ask the Stats resources
         if: always()
         run: |
@@ -355,3 +322,145 @@ jobs:
             -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
             postgres:16-alpine \
             psql -X -v ON_ERROR_STOP=1 -d netballstats -c 'DROP DATABASE IF EXISTS ask_stats_corpus WITH (FORCE)'
+
+  browser-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: netballstats
+          POSTGRES_USER: netballstats_ci
+          POSTGRES_PASSWORD: netballstats_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U netballstats_ci -d netballstats"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+          cache: npm
+      # actions/cache v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+      - run: npm ci
+      - run: npm run build
+      - name: Load bounded PostgreSQL fixture
+        run: |
+          docker run --rm --network host \
+            -e PGPASSWORD=netballstats_ci \
+            -v "$PWD/scripts/ci_postgres_fixture.sql:/fixture.sql:ro" \
+            postgres:16-alpine \
+            psql -v ON_ERROR_STOP=1 \
+              -h 127.0.0.1 -U netballstats_ci -d netballstats -f /fixture.sql
+      # docker/setup-buildx-action v4.4.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      # docker/build-push-action v7.4.0. The R package layer only changes with the Dockerfile, so the
+      # GitHub Actions cache turns most of the ~40 s build into a few seconds.
+      - name: Build API image
+        id: api_image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          load: true
+          tags: netballstats-api:ci
+          cache-from: type=gha,scope=api-image
+          cache-to: type=gha,mode=max,scope=api-image
+      - name: Start API against disposable PostgreSQL
+        run: |
+          docker run --detach --name netballstats-ci-api --network host \
+            -e NETBALL_STATS_DATABASE_URL='postgresql://netballstats_ci:netballstats_ci@127.0.0.1:5432/netballstats?sslmode=disable' \
+            -e NETBALL_STATS_REQUEST_TELEMETRY=false \
+            -e NETBALL_STATS_RATE_LIMIT_MAX_REQUESTS=500 \
+            netballstats-api:ci
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:8000/ready >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs netballstats-ci-api
+          exit 1
+      - name: Load isolated Ask the Stats corpus database
+        id: corpus_fixture
+        run: |
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 \
+            -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
+            -v "$PWD/scripts/ci_postgres_fixture.sql:/base.sql:ro" \
+            -v "$PWD/scripts/fixtures/ask-stats-v1-postgres.sql:/overlay.sql:ro" \
+            postgres:16-alpine sh -ec '
+              psql -X -v ON_ERROR_STOP=1 -d netballstats -c "CREATE DATABASE ask_stats_corpus"
+              psql -X -v ON_ERROR_STOP=1 -d ask_stats_corpus -f /base.sql -f /overlay.sql
+            '
+      - name: Start isolated Ask the Stats API
+        run: |
+          docker run --detach --name netballstats-ci-corpus-api --network host \
+            -e NETBALL_STATS_DATABASE_URL='postgresql://netballstats_ci:netballstats_ci@127.0.0.1:5432/ask_stats_corpus?sslmode=disable' \
+            -e NETBALL_STATS_HOST=127.0.0.1 -e NETBALL_STATS_PORT=18089 \
+            -e NETBALL_STATS_REQUEST_TELEMETRY=false \
+            -e NETBALL_STATS_RATE_LIMIT_MAX_REQUESTS=500 \
+            netballstats-api:ci
+          for attempt in {1..30}; do
+            if [ "$(docker inspect -f '{{.State.Running}}' netballstats-ci-corpus-api)" != true ]; then
+              break
+            fi
+            if curl --fail --silent http://127.0.0.1:18089/ready >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs netballstats-ci-corpus-api
+          exit 1
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run browser journeys and Ask the Stats browser corpus
+        run: |
+          set +e
+          NETBALL_STATS_BROWSER_WORKERS=3 NETBALL_STATS_API_BASE_URL=http://127.0.0.1:8000 npm run test:browser > /tmp/browser-journeys.log 2>&1 &
+          browser_pid=$!
+          NETBALL_STATS_API_BASE_URL=http://127.0.0.1:18089 node scripts/test_ask_stats_v1_browser.mjs > /tmp/ask-browser.log 2>&1 &
+          ask_pid=$!
+          status=0
+          wait "$browser_pid" || status=1
+          wait "$ask_pid" || status=1
+          cat /tmp/browser-journeys.log
+          cat /tmp/ask-browser.log
+          exit "$status"
+      - name: Show API logs on failure
+        if: failure()
+        run: |
+          docker logs netballstats-ci-api 2>/dev/null || true
+          docker logs netballstats-ci-corpus-api 2>/dev/null || true
+      - name: Clean up isolated Ask the Stats resources
+        if: always()
+        run: |
+          docker rm --force netballstats-ci-corpus-api 2>/dev/null || true
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 \
+            -e PGUSER=netballstats_ci -e PGPASSWORD=netballstats_ci \
+            postgres:16-alpine \
+            psql -X -v ON_ERROR_STOP=1 -d netballstats -c 'DROP DATABASE IF EXISTS ask_stats_corpus WITH (FORCE)'
+
+  # Branch protection requires this job name, so it now just reports the two parallel jobs above.
+  postgres-contract-and-browser:
+    if: ${{ always() }}
+    needs: [api-tests, browser-tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require both test jobs
+        env:
+          API_TESTS: ${{ needs.api-tests.result }}
+          BROWSER_TESTS: ${{ needs.browser-tests.result }}
+        run: |
+          echo "api-tests: $API_TESTS, browser-tests: $BROWSER_TESTS"
+          [[ $API_TESTS == success && $BROWSER_TESTS == success ]]
