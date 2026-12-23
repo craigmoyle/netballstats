@@ -74,6 +74,20 @@ commit=$(tr -d '\r\n' < "$work/commit")
 [[ $mode == check || $mode == deploy ]] || { echo 'Invalid deployment mode.' >&2; exit 1; }
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid deployment commit.' >&2; exit 1; }
 chmod 0600 "$work/stats.env"
+# Compose reads every line of this file, so take only the settings Stats uses, unquoted and unexpandable.
+seen='|'
+while IFS= read -r line || [[ -n $line ]]; do
+  key=${line%%=*}
+  value=${line#*=}
+  case $key in
+    STATS_PRIMARY_DOMAIN|POSTGRES_ADMIN_PASSWORD|STATS_DB_OWNER_PASSWORD|STATS_API_DB_PASSWORD|STATS_TELEMETRY_WRITER_PASSWORD|STATS_TELEMETRY_REPORT_PASSWORD) ;;
+    *) echo 'stats.env has a line that is not a Stats setting.' >&2; exit 1 ;;
+  esac
+  [[ $line == *=* && $seen != *"|$key|"* && $value != *[!a-zA-Z0-9_./:@%+=,-]* ]] || {
+    echo "stats.env has a duplicate or invalid $key. Store it unquoted, using only letters, digits and _./:@%+=,-" >&2; exit 1;
+  }
+  seen+="$key|"
+done < "$work/stats.env"
 
 # /run is root-controlled; never follow a pre-existing lock symlink.
 LOCK=/run/netball-stats-deploy.lock
