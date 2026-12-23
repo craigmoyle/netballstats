@@ -24,6 +24,7 @@ Do not add harness-specific instruction files (for example `.github/copilot-inst
 - API: R Plumber in `api/plumber.R`, in the `stats-api` container. Archive tables are read-only to the API; a separate insert-only role writes telemetry.
 - Database: private PostgreSQL on the VPS (no published port).
 - Refresh: local systemd timers rebuild the database from Champion Data via `superNetballR` and `netballR`.
+- Shared platform (PostgreSQL, the TLS edge and the nightly encrypted Backblaze B2 backup) lives in the separate `craigmoyle/netball-vps` repo; Stats deploys on top of it.
 - `https://statsball.net` is the only public Stats site. Releases are operator-managed; merging to `main` does not deploy.
 
 ## Operating rules
@@ -89,5 +90,6 @@ Do not add harness-specific instruction files (for example `.github/copilot-inst
 
 - Do not add `ANY(ARRAY[...])`, fetch/XHR telemetry capture, or a second reveal observer (see above).
 - Ask the Stats continuations are per process and capped (128 tokens, 32 per client, 2 MB per catalogue, 120 s). A full store returns 503 and logs `ask_stats_continuation_full`; raise the caps in `R/ask_stats_continuation.R` if that event appears in production logs.
+- Open product-level gaps (backup alerting, read-only restore rehearsal, the planned PostgreSQL 18 upgrade, accepted Caddy findings) are listed in PRODUCT.md under Known product gaps.
 - The platform Postgres has SSL off; API and job connections use `sslmode=disable` on the private Docker network. Enabling TLS is a platform change (see `deploy/vps/README.md`).
 - Unknown URLs return a styled 404 from `404.html` (Caddy `handle_errors`). Add new top-level pages to `build_static.mjs` and the Caddy routes will serve them; nothing falls back to the home page.
