@@ -429,6 +429,8 @@ jobs:
             postgres:16-alpine \
             psql -v ON_ERROR_STOP=1 \
               -h 127.0.0.1 -U netballstats_ci -d netballstats -f /fixture.sql
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
       - name: Wait for the API image build
         run: |
           while [ ! -f /tmp/api-image-build.status ]; do sleep 2; done
@@ -482,8 +484,6 @@ jobs:
           done
           docker logs netballstats-ci-corpus-api
           exit 1
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
       - name: Run browser journeys and Ask the Stats browser corpus
         run: |
           if [[ "${{ matrix.shard }}" == ask ]]; then
