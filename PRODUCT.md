@@ -57,7 +57,7 @@ The archive covers the ANZ Championship (2008-2016) and Super Netball (2017 onwa
 - **Available during refresh.** A refresh must not make the API return errors; one slow request must not stall every visitor.
 - **Accessible.** WCAG AA contrast, strong keyboard support and respectful reduced motion are part of quality, not polish.
 - **Honest errors.** Unknown URLs return a styled 404 (never the home page); malformed requests get a 400 and oversized ones a 413, not a server error; database failures return 503 and the API reconnects on its own. Only successful responses are cacheable; errors are `no-store`.
-- **Recoverable.** The database is backed up nightly, encrypted before it leaves the VPS (Backblaze sees only ciphertext). The upload key can write but not read or delete, so a compromised VPS cannot erase its backups. A restore needs the encryption key and a separate read-only key, both kept in the password manager, not on the VPS.
+- **Recoverable.** The database is backed up nightly, encrypted before it leaves the VPS (Backblaze sees only ciphertext). The upload key can write but not read or delete, so a compromised VPS cannot erase its backups. A restore needs the encryption key and a separate read-only key, both kept in the password manager, not on the VPS. The restore path has been exercised end to end with the read-only key.
 - **Guarded supply chain.** Deploys accept only an allowlisted set of settings from CI, run from a verified `main` commit, and roll back on failure; release images are scanned weekly and old ones pruned after a healthy deploy.
 
 ## Privacy and telemetry
@@ -77,8 +77,7 @@ The archive covers the ANZ Championship (2008-2016) and Super Netball (2017 onwa
 
 ## Known product gaps
 
-- **No alerting on a failed backup.** A failed nightly backup is silent until someone looks at the bucket.
-- **Restore not rehearsed with the read-only key.** The backup was decrypted and verified end to end on 21 Dec using the upload key; the separate read-only restore key has not been exercised.
+- **Backup alerting not switched on yet.** The backup reports to Healthchecks.io (start, success, fail and alerts on silence; `netball-vps` PR 17), but it only runs once the check's ping URL is stored as the `HEALTHCHECKS_PING_URL` platform secret and the platform is redeployed. Until then a failed backup is silent.
 - **PostgreSQL 16 until December 2027.** Supported to about November 2028; the upgrade to 18 is planned and tracked in `netball-vps` issue 13 after a clean rehearsal (identical API responses on 18 and 19).
 - **No TLS on database connections.** They stay on the private Docker network; the platform database has SSL off.
 - **Caddy findings accepted to 2027-02-01.** Listed with expiry in `.trivyignore.yaml`; revisit when a fixed Caddy image is available.
